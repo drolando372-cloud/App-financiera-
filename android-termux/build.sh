@@ -52,6 +52,7 @@ mkdir -p "$BUILD_DIR/gen" "$BUILD_DIR/obj" "$BUILD_DIR/apk"
 
 aapt package -f -m \
   -J "$BUILD_DIR/gen" \
+  -S "$ROOT_DIR/res" \
   -M "$ROOT_DIR/AndroidManifest.xml" \
   -I "$ANDROID_JAR"
 
@@ -66,6 +67,7 @@ dx --dex --output="$BUILD_DIR/apk/classes.dex" "$BUILD_DIR/obj"
 echo "[5/6] Empaquetando APK sin alinear..."
 aapt package -f \
   -M "$ROOT_DIR/AndroidManifest.xml" \
+  -S "$ROOT_DIR/res" \
   -A "$ASSETS_DIR" \
   -I "$ANDROID_JAR" \
   -F "$BUILD_DIR/unaligned.apk"

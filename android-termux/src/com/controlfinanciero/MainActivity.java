@@ -109,12 +109,12 @@ public class MainActivity extends Activity {
             if (resultCode == RESULT_OK && data != null) {
                 ArrayList<String> matches = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
                 if (matches != null && !matches.isEmpty()) {
-                    notifyVoiceResult(true, matches.get(0));
+                    notifyVoiceResults(matches);
                 } else {
-                    notifyVoiceResult(false, "No se entendió el audio. Intenta hablar de nuevo.");
+                    notifyVoiceError("No se entendió el audio. Intenta hablar de nuevo.");
                 }
             } else {
-                notifyVoiceResult(false, "");
+                notifyVoiceError("");
             }
             return;
         }
@@ -181,12 +181,33 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void notifyVoiceResult(boolean ok, String textOrError) {
+    private void notifyVoiceResults(ArrayList<String> matches) {
         runOnUiThread(() -> {
             if (webView != null) {
-                String escaped = org.json.JSONObject.quote(textOrError != null ? textOrError : "");
+                org.json.JSONArray arr = new org.json.JSONArray();
+                int limit = Math.min(matches.size(), 5);
+                for (int i = 0; i < limit; i++) {
+                    String item = matches.get(i);
+                    if (item != null && !item.trim().isEmpty()) {
+                        arr.put(item.trim());
+                    }
+                }
+                String escapedArr = org.json.JSONObject.quote(arr.toString());
+                String escapedFirst = org.json.JSONObject.quote(arr.length() > 0 ? arr.optString(0, "") : "");
                 webView.evaluateJavascript(
-                    "if(window.__onAndroidVoiceResult){window.__onAndroidVoiceResult(" + ok + "," + escaped + ");}",
+                    "if(window.__onAndroidVoiceResults){window.__onAndroidVoiceResults(true," + escapedArr + ");}else if(window.__onAndroidVoiceResult){window.__onAndroidVoiceResult(true," + escapedFirst + ");}",
+                    null
+                );
+            }
+        });
+    }
+
+    private void notifyVoiceError(String error) {
+        runOnUiThread(() -> {
+            if (webView != null) {
+                String escaped = org.json.JSONObject.quote(error != null ? error : "");
+                webView.evaluateJavascript(
+                    "if(window.__onAndroidVoiceResults){window.__onAndroidVoiceResults(false," + escaped + ");}else if(window.__onAndroidVoiceResult){window.__onAndroidVoiceResult(false," + escaped + ");}",
                     null
                 );
             }
@@ -204,11 +225,16 @@ public class MainActivity extends Activity {
             Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-CO");
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "es-CO");
+            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3500L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L);
             intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Di tu movimiento (ej: transferencia de Nequi a Cajita Nu 50000)");
             try {
                 startActivityForResult(intent, REQ_VOICE_DICTATION);
             } catch (ActivityNotFoundException e) {
-                notifyVoiceResult(false, "Este dispositivo no tiene reconocimiento de voz instalado.");
+                notifyVoiceError("Este dispositivo no tiene reconocimiento de voz instalado.");
             }
         }
 

@@ -40,6 +40,12 @@ jobs:
             sdkmanager --sdk_root="$SDK_DIR" "platforms;android-34" "build-tools;34.0.0"
           fi
 
+      - name: Reutilizar firma APK si existe en caché
+        uses: actions/cache@v4
+        with:
+          path: android-termux/release.keystore
+          key: pesoclaro-keystore-v1
+
       - name: Compilar y firmar APK Android
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -76,14 +82,14 @@ jobs:
           ASSETS="$PWD/android-termux/assets"
 
           rm -rf "$WORK" "$ASSETS"
-          mkdir -p "$WORK/gen" "$WORK/obj" "$WORK/apk" "$WORK/res" "$ASSETS"
+          mkdir -p "$WORK/gen" "$WORK/obj" "$WORK/apk" "$ASSETS"
           cp -r dist/. "$ASSETS/"
           rm -rf "$ASSETS/assets/aistudio"
 
           echo "1. Generando R.java..."
           "$BUILD_TOOLS/aapt" package -f -m \
             -J "$WORK/gen" \
-            -S "$WORK/res" \
+            -S android-termux/res \
             -M android-termux/AndroidManifest.xml \
             -I "$ANDROID_JAR"
 
@@ -99,7 +105,7 @@ jobs:
           echo "4. Empaquetando recursos y assets..."
           "$BUILD_TOOLS/aapt" package -f \
             -M android-termux/AndroidManifest.xml \
-            -S "$WORK/res" \
+            -S android-termux/res \
             -A "$ASSETS" \
             -I "$ANDROID_JAR" \
             -F "$WORK/unaligned.apk"

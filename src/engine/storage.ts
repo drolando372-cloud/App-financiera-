@@ -16,6 +16,7 @@ declare global {
     __onAndroidBackupLoaded?: (jsonContent: string) => void;
     __onAndroidBackupResult?: (ok: boolean, message: string) => void;
     __onAndroidVoiceResult?: (ok: boolean, textOrError: string) => void;
+    __onAndroidVoiceResults?: (ok: boolean, jsonOrError: string) => void;
   }
 }
 

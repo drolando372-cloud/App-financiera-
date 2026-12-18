@@ -104,9 +104,17 @@ export default function App() {
     <div className="min-h-dvh flex flex-col lg:flex-row">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 border-r border-[var(--cf-border)] bg-[var(--cf-surface)] sticky top-0 h-dvh">
-        <div className="px-5 py-5 border-b border-[var(--cf-border)]">
-          <h1 className="text-base font-bold tracking-tight">PesoClaro</h1>
-          <p className="text-xs text-[var(--cf-text-muted)] mt-0.5">Tus finanzas reales en COP</p>
+        <div className="px-5 py-5 border-b border-[var(--cf-border)] flex items-center gap-3">
+          <img
+            src="/icon-192.png"
+            alt="PesoClaro"
+            className="w-9 h-9 rounded-xl shrink-0 object-cover border border-[var(--cf-border-strong)]"
+            referrerPolicy="no-referrer"
+          />
+          <div className="min-w-0">
+            <h1 className="text-base font-bold tracking-tight leading-tight">PesoClaro</h1>
+            <p className="text-xs text-[var(--cf-text-muted)] mt-0.5 truncate">Tus finanzas reales en COP</p>
+          </div>
         </div>
 
         <nav className="flex-1 px-3 py-3 space-y-1 overflow-y-auto">

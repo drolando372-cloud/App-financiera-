@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Mic, MicOff, Sparkles, X } from 'lucide-react';
 import { FinanceState, MaintenanceConcept, MovementType } from '../types/finance';
 import { computeProductBalance, formatCOP, toIntCop, uid } from '../engine/accounting';
-import { parseNaturalEntry } from '../engine/nlpParser';
+import { cleanVoiceTranscript, parseNaturalEntry, pickBestTranscript } from '../engine/nlpParser';
 import { isVoiceDictationSupported, startVoiceDictation } from '../engine/voiceDictation';
 
 export type QuickActionKind = 'GASTO' | 'INGRESO' | 'TRANSFERENCIA' | 'DEUDA' | 'TANQUEO' | 'SERVICIO';
@@ -80,6 +80,7 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
   const [listening, setListening] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const cancelVoiceRef = useRef<(() => void) | null>(null);
+  const prevOpenRef = useRef(false);
 
   const [kind, setKind] = useState<QuickActionKind>(initialKind);
   const [amountRaw, setAmountRaw] = useState('');
@@ -107,30 +108,38 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
   const [interestRaw, setInterestRaw] = useState('');
   const [feesRaw, setFeesRaw] = useState('');
 
+  // Only reset fields when transitioning from closed -> open, NEVER when accountId/toAccountId update while typing or dictating
   useEffect(() => {
-    if (open) {
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+
+    if (justOpened) {
       setKind(initialKind);
       setSmartText('');
       setVoiceError(null);
       setError(null);
-      if ((!accountId || !state.products.some((p) => p.id === accountId)) && state.products[0]) {
-        setAccountId(state.products[0].id);
+      setAmountRaw('');
+      setConcept('');
+      setNotes('');
+      if (state.products[0]) {
+        setAccountId((prev) => (prev && state.products.some((p) => p.id === prev) ? prev : state.products[0].id));
       }
-      if ((!toAccountId || !state.products.some((p) => p.id === toAccountId)) && state.products.length > 0) {
-        setToAccountId(state.products[1]?.id || state.products[0].id);
+      if (state.products.length > 0) {
+        const fallbackTo = state.products[1]?.id || state.products[0].id;
+        setToAccountId((prev) => (prev && state.products.some((p) => p.id === prev) ? prev : fallbackTo));
       }
-      if ((!vehicleId || !state.vehicles.some((v) => v.id === vehicleId)) && state.vehicles[0]) {
-        setVehicleId(state.vehicles[0].id);
+      if (state.vehicles[0]) {
+        setVehicleId((prev) => (prev && state.vehicles.some((v) => v.id === prev) ? prev : state.vehicles[0].id));
       }
-      if (!debtId && activeDebts[0]) {
-        setDebtId(activeDebts[0].id);
+      if (activeDebts[0]) {
+        setDebtId((prev) => (prev && activeDebts.some((d) => d.id === prev) ? prev : activeDebts[0].id));
       }
-    } else {
+    } else if (!open) {
       cancelVoiceRef.current?.();
       cancelVoiceRef.current = null;
       setListening(false);
     }
-  }, [open, initialKind, state.products, state.vehicles, activeDebts, accountId, toAccountId, vehicleId, debtId]);
+  }, [open, initialKind, state.products, state.vehicles, activeDebts]);
 
   const parsedPreview = useMemo(() => {
     if (!smartText.trim()) return null;
@@ -169,10 +178,15 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
     setListening(true);
     cancelVoiceRef.current = startVoiceDictation({
       onInterim: (interim) => {
-        handleSmartInputChange(interim);
+        const cleaned = cleanVoiceTranscript(interim, state.products);
+        handleSmartInputChange(cleaned);
       },
-      onTranscript: (transcript) => {
-        handleSmartInputChange(transcript);
+      onTranscript: (transcript, alternatives) => {
+        const best = pickBestTranscript(
+          alternatives && alternatives.length > 0 ? alternatives : [transcript],
+          state.products
+        );
+        handleSmartInputChange(best || transcript);
       },
       onError: (msg) => {
         setVoiceError(msg);
