@@ -21,7 +21,7 @@ jobs:
 
       - name: Instalar dependencias y compilar web
         run: |
-          npm install
+          npm install --legacy-peer-deps
           npm run build
 
       - name: Configurar Java 17
@@ -35,7 +35,7 @@ jobs:
           SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_SDK=$SDK_DIR" >> "$GITHUB_ENV"
           export PATH="$SDK_DIR/cmdline-tools/latest/bin:$SDK_DIR/tools/bin:$PATH"
-          if [ ! -d "$SDK_DIR/build-tools/34.0.0" ] || [ ! -f "$SDK_DIR/platforms/android-34/android.jar" ]; then
+          if [ ! -d "$SDK_DIR/build-tools" ] || [ -z "$(ls -A "$SDK_DIR/build-tools" 2>/dev/null || true)" ] || [ ! -d "$SDK_DIR/platforms" ]; then
             yes | sdkmanager --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
             sdkmanager --sdk_root="$SDK_DIR" "platforms;android-34" "build-tools;34.0.0"
           fi
@@ -44,11 +44,25 @@ jobs:
         run: |
           set -euo pipefail
           SDK_DIR="$ANDROID_SDK"
-          BUILD_TOOLS="$(ls -d "$SDK_DIR/build-tools/"34* "$SDK_DIR/build-tools/"35* "$SDK_DIR/build-tools/"33* 2>/dev/null | head -n 1)"
-          ANDROID_JAR="$(ls "$SDK_DIR/platforms/"android-34/android.jar "$SDK_DIR/platforms/"android-35/android.jar "$SDK_DIR/platforms/"android-33/android.jar 2>/dev/null | head -n 1)"
+
+          BUILD_TOOLS=""
+          for d in "$SDK_DIR"/build-tools/34.* "$SDK_DIR"/build-tools/35.* "$SDK_DIR"/build-tools/33.* "$SDK_DIR"/build-tools/*; do
+            if [ -d "$d" ] && [ -x "$d/aapt" ] && [ -x "$d/d8" ] && [ -x "$d/zipalign" ] && [ -x "$d/apksigner" ]; then
+              BUILD_TOOLS="$d"
+              break
+            fi
+          done
+
+          ANDROID_JAR=""
+          for j in "$SDK_DIR"/platforms/android-34/android.jar "$SDK_DIR"/platforms/android-35/android.jar "$SDK_DIR"/platforms/android-33/android.jar "$SDK_DIR"/platforms/*/android.jar; do
+            if [ -f "$j" ]; then
+              ANDROID_JAR="$j"
+              break
+            fi
+          done
 
           if [ -z "$BUILD_TOOLS" ] || [ -z "$ANDROID_JAR" ]; then
-            echo "ERROR: No se encontró build-tools o android.jar en $SDK_DIR"
+            echo "ERROR: No se encontró build-tools completo o android.jar en $SDK_DIR"
             ls -la "$SDK_DIR" || true
             exit 1
           fi
@@ -60,12 +74,14 @@ jobs:
           ASSETS="$PWD/android-termux/assets"
 
           rm -rf "$WORK" "$ASSETS"
-          mkdir -p "$WORK/gen" "$WORK/obj" "$WORK/apk" "$ASSETS"
+          mkdir -p "$WORK/gen" "$WORK/obj" "$WORK/apk" "$WORK/res" "$ASSETS"
           cp -r dist/. "$ASSETS/"
+          rm -rf "$ASSETS/assets/aistudio"
 
           echo "1. Generando R.java..."
           "$BUILD_TOOLS/aapt" package -f -m \
             -J "$WORK/gen" \
+            -S "$WORK/res" \
             -M android-termux/AndroidManifest.xml \
             -I "$ANDROID_JAR"
 
@@ -81,6 +97,7 @@ jobs:
           echo "4. Empaquetando recursos y assets..."
           "$BUILD_TOOLS/aapt" package -f \
             -M android-termux/AndroidManifest.xml \
+            -S "$WORK/res" \
             -A "$ASSETS" \
             -I "$ANDROID_JAR" \
             -F "$WORK/unaligned.apk"
