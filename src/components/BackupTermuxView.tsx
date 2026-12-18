@@ -185,7 +185,7 @@ export const BackupTermuxView: React.FC<BackupTermuxViewProps> = ({
               Copia lista del {new Date(pendingEnvelope.exportedAt).toLocaleString('es-CO')}
             </p>
             <p className="text-xs text-[var(--cf-text-muted)] font-mono-num">
-              Cuentas: {pendingEnvelope.payload.accounts.length} · Movimientos: {pendingEnvelope.payload.movements.length} ·
+              Productos: {pendingEnvelope.payload.products.length} · Movimientos: {pendingEnvelope.payload.movements.length} ·
               Deudas: {pendingEnvelope.payload.debts.length}
             </p>
             <div className="flex items-center gap-2">

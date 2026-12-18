@@ -15,10 +15,12 @@ import {
 } from 'lucide-react';
 import { FinanceState, ThemeId } from './types/finance';
 import {
-  allocateOrReleaseFund,
   closeWorkShiftWithReconciliation,
+  computeProductBalance,
+  confirmUberTransitArrival,
   createEmptyState,
   createStarterDemoState,
+  deleteFinancialProduct,
   editMovement,
   registerCommitmentPayment,
   registerDebtPayment,
@@ -26,8 +28,9 @@ import {
   registerMaintenanceLog,
   registerMovement,
   registerUberPass,
-  registerUberSettlement,
+  sendUberToTransit,
   uid,
+  updateProductCategory,
   voidMovement,
 } from './engine/accounting';
 import { loadState, saveState } from './engine/storage';
@@ -54,7 +57,7 @@ type TabId =
 const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'inicio', label: 'Resumen', icon: LayoutDashboard },
   { id: 'proyecciones', label: 'Proyecciones', icon: TrendingUp },
-  { id: 'cuentas', label: 'Mis Cuentas', icon: Wallet },
+  { id: 'cuentas', label: 'Mis Productos', icon: Wallet },
   { id: 'trabajo', label: 'Trabajo', icon: Briefcase },
   { id: 'moto', label: 'Mi Moto', icon: Bike },
   { id: 'deudas', label: 'Deudas y Fijos', icon: CreditCard },
@@ -103,7 +106,7 @@ export default function App() {
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 border-r border-[var(--cf-border)] bg-[var(--cf-surface)] sticky top-0 h-dvh">
         <div className="px-5 py-5 border-b border-[var(--cf-border)]">
           <h1 className="text-base font-bold tracking-tight">Control Financiero</h1>
-          <p className="text-xs text-[var(--cf-text-muted)] mt-0.5">Tus finanzas claras en COP</p>
+          <p className="text-xs text-[var(--cf-text-muted)] mt-0.5">Tus finanzas reales en COP</p>
         </div>
 
         <div className="p-4">
@@ -113,7 +116,7 @@ export default function App() {
             className="cf-btn-primary w-full min-h-[44px] px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2"
           >
             <Plus className="w-4 h-4" />
-            Anotar movimiento
+            Anotar rápido
           </button>
         </div>
 
@@ -148,7 +151,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => openQuickAction('GASTO')}
-          className="cf-btn-primary min-h-[40px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          className="cf-btn-primary min-h-[38px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
           Anotar
@@ -156,7 +159,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 min-w-0 pb-24 lg:pb-10">
+      <main className="flex-1 min-w-0 pb-28 lg:pb-16">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-6 space-y-5">
           {storageAlert && (
             <div
@@ -187,6 +190,11 @@ export default function App() {
               onNavigate={navigateTo}
               onOpenQuickAction={openQuickAction}
               onUpdateWeeklyConfig={(cfg) => commitState({ ...state, weeklyConfig: cfg })}
+              onConfirmUberTransit={(payload) => {
+                const res = confirmUberTransitArrival(state, payload);
+                if (res.error) return res.error;
+                return commitState(res.state);
+              }}
             />
           )}
 
@@ -200,92 +208,43 @@ export default function App() {
           {activeTab === 'cuentas' && (
             <AccountsView
               state={state}
-              onAddAccountHierarchy={(payload) => {
-                let inst = state.institutions.find(
-                  (i) => i.name.toLowerCase() === payload.institutionName.toLowerCase()
-                );
-                const institutions = inst
-                  ? state.institutions
-                  : [
-                      ...state.institutions,
-                      (inst = {
-                        id: uid('inst'),
-                        name: payload.institutionName,
-                        type: payload.institutionType,
-                      }),
-                    ];
-
-                const prodId = uid('prod');
-                const products = [
-                  ...state.products,
-                  {
-                    id: prodId,
-                    institutionId: inst.id,
-                    name: payload.productName,
-                    type: payload.productType,
-                  },
-                ];
-
-                const accounts = [
-                  ...state.accounts,
-                  {
-                    id: uid('acc'),
-                    productId: prodId,
-                    name: payload.accountName,
-                    componentType: payload.componentType,
-                    usageType: payload.usageType,
-                    openingBalanceCop: payload.openingBalanceCop,
-                    createdAt: new Date().toISOString(),
-                  },
-                ];
-
-                commitState({ ...state, institutions, products, accounts });
-              }}
-              onCreateFund={(payload) => {
+              onAddProduct={(payload) => {
                 commitState({
                   ...state,
-                  funds: [
-                    ...state.funds,
+                  products: [
+                    ...state.products,
                     {
-                      id: uid('fund'),
-                      accountId: payload.accountId,
-                      name: payload.name,
-                      category: payload.category,
-                      targetAmountCop: payload.targetAmountCop,
+                      ...payload,
+                      id: uid('prod'),
                       createdAt: new Date().toISOString(),
                     },
                   ],
                 });
               }}
-              onAllocateOrReleaseFund={(payload) => {
-                const res = allocateOrReleaseFund(state, payload);
+              onUpdateProduct={(productId, updates) => {
+                commitState({
+                  ...state,
+                  products: state.products.map((p) => (p.id === productId ? { ...p, ...updates } : p)),
+                });
+              }}
+              onDeleteProduct={(productId) => {
+                const res = deleteFinancialProduct(state, productId);
                 if (res.error) return res.error;
                 return commitState(res.state);
               }}
+              onChangeProductCategory={(productId, category) => {
+                commitState(updateProductCategory(state, productId, category));
+              }}
               onRecordCashReconciliation={(payload) => {
-                const acc = state.accounts.find((a) => a.id === payload.accountId);
-                if (!acc) return;
-                const bookBal =
-                  acc.openingBalanceCop +
-                  state.movements
-                    .filter((m) => !m.voided)
-                    .reduce((s, m) => {
-                      if (m.type === 'INGRESO' && m.accountId === acc.id) return s + m.amountCop;
-                      if (m.type === 'GASTO' && m.accountId === acc.id) return s - m.amountCop;
-                      if (m.type === 'TRANSFERENCIA') {
-                        if (m.accountId === acc.id) return s - m.amountCop;
-                        if (m.toAccountId === acc.id) return s + m.amountCop;
-                      }
-                      if (m.type === 'AJUSTE' && m.accountId === acc.id) return s + m.amountCop;
-                      return s;
-                    }, 0);
-
+                const prod = state.products.find((p) => p.id === payload.accountId);
+                if (!prod) return;
+                const bookBal = computeProductBalance(prod, state.movements);
                 commitState({
                   ...state,
                   reconciliations: [
                     {
                       id: uid('rec'),
-                      accountId: acc.id,
+                      accountId: prod.id,
                       cutoffIso: new Date().toISOString(),
                       bookBalanceCop: bookBal,
                       observedBalanceCop: payload.observedBalanceCop,
@@ -305,6 +264,7 @@ export default function App() {
             <WorkUberView
               state={state}
               onOpenQuickAction={openQuickAction}
+              onNavigateToProducts={() => navigateTo('cuentas')}
               onStartShift={() => {
                 if (state.workShifts.some((s) => s.status === 'ABIERTA')) {
                   return 'Ya tienes un turno abierto.';
@@ -339,8 +299,13 @@ export default function App() {
                 if (res.error) return res.error;
                 return commitState(res.state);
               }}
-              onRegisterSettlement={(payload) => {
-                const res = registerUberSettlement(state, payload);
+              onSendUberToTransit={(payload) => {
+                const res = sendUberToTransit(state, payload);
+                if (res.error) return res.error;
+                return commitState(res.state);
+              }}
+              onConfirmUberTransit={(payload) => {
+                const res = confirmUberTransitArrival(state, payload);
                 if (res.error) return res.error;
                 return commitState(res.state);
               }}
@@ -351,6 +316,44 @@ export default function App() {
             <MotoView
               state={state}
               onOpenQuickAction={openQuickAction}
+              onAddVehicle={(veh) => {
+                const vehId = uid('veh');
+                const newVeh = { ...veh, id: vehId };
+                const defaultRules = [
+                  {
+                    id: uid('mr'),
+                    vehicleId: vehId,
+                    concept: 'aceite' as const,
+                    label: 'Cambio de aceite motor',
+                    intervalKm: 2500,
+                    lastKm: veh.odometerKm,
+                    approxCostCop: 38000,
+                  },
+                  {
+                    id: uid('mr'),
+                    vehicleId: vehId,
+                    concept: 'pastillas' as const,
+                    label: 'Pastillas / Bandas de freno',
+                    intervalKm: 6000,
+                    lastKm: veh.odometerKm,
+                    approxCostCop: 45000,
+                  },
+                  {
+                    id: uid('mr'),
+                    vehicleId: vehId,
+                    concept: 'kit_arrastre' as const,
+                    label: 'Kit de arrastre',
+                    intervalKm: 12000,
+                    lastKm: veh.odometerKm,
+                    approxCostCop: 115000,
+                  },
+                ];
+                commitState({
+                  ...state,
+                  vehicles: [...state.vehicles, newVeh],
+                  maintenanceRules: [...state.maintenanceRules, ...defaultRules],
+                });
+              }}
               onUpdateOdometer={(vehicleId, odometerKm) => {
                 commitState({
                   ...state,
@@ -449,6 +452,17 @@ export default function App() {
         </div>
       </main>
 
+      {/* Global Floating Action Button (+) for Natural-Language Quick Entry */}
+      <button
+        type="button"
+        onClick={() => openQuickAction('GASTO')}
+        aria-label="Anotar movimiento rápido"
+        title="Anotar rápido (ej: tinto 5000 efectivo)"
+        className="cf-btn-primary fixed bottom-20 right-4 lg:bottom-6 lg:right-6 z-30 w-14 h-14 rounded-full shadow-lg shadow-black/40 flex items-center justify-center transition-transform active:scale-95"
+      >
+        <Plus className="w-6 h-6" />
+      </button>
+
       {/* Mobile Bottom Tab Bar */}
       <nav
         aria-label="Navegación principal móvil"
@@ -457,7 +471,7 @@ export default function App() {
         {(
           [
             { id: 'inicio', label: 'Resumen', icon: LayoutDashboard },
-            { id: 'cuentas', label: 'Cuentas', icon: Wallet },
+            { id: 'cuentas', label: 'Productos', icon: Wallet },
             { id: 'trabajo', label: 'Trabajo', icon: Briefcase },
             { id: 'moto', label: 'Moto', icon: Bike },
           ] as const
@@ -539,6 +553,8 @@ export default function App() {
         initialKind={quickKind}
         state={state}
         onClose={() => setQuickOpen(false)}
+        onGoToProducts={() => navigateTo('cuentas')}
+        onGoToMoto={() => navigateTo('moto')}
         onSubmitMovement={(payload) => {
           const res = registerMovement(state, payload);
           if (res.error) return res.error;

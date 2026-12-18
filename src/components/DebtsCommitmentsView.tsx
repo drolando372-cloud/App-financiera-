@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Plus, Pause, Play, Check } from 'lucide-react';
 import { DebtType, FinanceState, RecurrenceFrequency } from '../types/finance';
-import { computeAccountBalance, formatCOP, toIntCop, uid } from '../engine/accounting';
+import { computeProductBalance, formatCOP, toIntCop, uid } from '../engine/accounting';
 import { QuickActionKind } from './QuickActionSheet';
 
 interface DebtsCommitmentsViewProps {
@@ -57,7 +57,7 @@ export const DebtsCommitmentsView: React.FC<DebtsCommitmentsViewProps> = ({
   const [commDue, setCommDue] = useState(() => new Date().toISOString().slice(0, 10));
 
   const [payingCommId, setPayingCommId] = useState<string | null>(null);
-  const [payAccId, setPayAccId] = useState(() => state.accounts[0]?.id || '');
+  const [payAccId, setPayAccId] = useState(() => state.products[0]?.id || '');
   const [payAmtRaw, setPayAmtRaw] = useState('');
   const [advanceDue, setAdvanceDue] = useState(true);
   const [payError, setPayError] = useState<string | null>(null);
@@ -109,7 +109,7 @@ export const DebtsCommitmentsView: React.FC<DebtsCommitmentsViewProps> = ({
     const err = onPayCommitment({
       idempotencyKey: uid('compay'),
       commitmentId: payingCommId,
-      accountId: payAccId,
+      accountId: payAccId || state.products[0]?.id || '',
       amountCop: toIntCop(payAmtRaw),
       advanceNextDue: advanceDue,
     });
@@ -423,20 +423,20 @@ export const DebtsCommitmentsView: React.FC<DebtsCommitmentsViewProps> = ({
                 className="cf-input w-full min-h-[42px] px-3 rounded-xl font-mono-num text-sm"
               />
             </div>
-            <div>
-              <label className="block text-xs text-[var(--cf-text-muted)] mb-1">¿De qué cuenta salió?</label>
-              <select
-                value={payAccId}
-                onChange={(e) => setPayAccId(e.target.value)}
-                className="cf-input w-full min-h-[42px] px-3 rounded-xl text-sm"
-              >
-                {state.accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name} ({formatCOP(computeAccountBalance(a, state.movements))})
-                  </option>
-                ))}
-              </select>
-            </div>
+              <div>
+                <label className="block text-xs text-[var(--cf-text-muted)] mb-1">¿De qué producto salió?</label>
+                <select
+                  value={payAccId || state.products[0]?.id || ''}
+                  onChange={(e) => setPayAccId(e.target.value)}
+                  className="cf-input w-full min-h-[42px] px-3 rounded-xl text-sm"
+                >
+                  {state.products.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name} ({formatCOP(computeProductBalance(a, state.movements))})
+                    </option>
+                  ))}
+                </select>
+              </div>
             <label className="flex items-center gap-2 text-xs cursor-pointer">
               <input
                 type="checkbox"

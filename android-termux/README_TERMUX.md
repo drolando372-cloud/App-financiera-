@@ -11,7 +11,7 @@ pkg install -y nodejs-lts openjdk-17 ecj aapt dx zipalign apksigner zip
 
 ## 2. Compilar la aplicación web y empaquetar la APK
 ```bash
-npm install
+npm install --legacy-peer-deps
 npm run build
 cd android-termux
 chmod +x build.sh

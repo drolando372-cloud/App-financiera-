@@ -1,25 +1,132 @@
 import React, { useState } from 'react';
-import { Fuel, Wrench, Gauge } from 'lucide-react';
-import { FinanceState } from '../types/finance';
+import { Fuel, Wrench, Gauge, Bike, Plus } from 'lucide-react';
+import { FinanceState, Vehicle } from '../types/finance';
 import { computeFuelAnalytics, formatCOP, toIntCop } from '../engine/accounting';
 import { QuickActionKind } from './QuickActionSheet';
 import { HorizontalBreakdownChart } from './Charts';
 
 interface MotoViewProps {
   state: FinanceState;
+  onAddVehicle: (vehicle: Omit<Vehicle, 'id'>) => void;
   onUpdateOdometer: (vehicleId: string, odometerKm: number) => void;
   onOpenQuickAction: (kind: QuickActionKind) => void;
 }
 
-export const MotoView: React.FC<MotoViewProps> = ({ state, onUpdateOdometer, onOpenQuickAction }) => {
+export const MotoView: React.FC<MotoViewProps> = ({
+  state,
+  onAddVehicle,
+  onUpdateOdometer,
+  onOpenQuickAction,
+}) => {
   const vehicle = state.vehicles[0];
   const [odoInput, setOdoInput] = useState(vehicle ? String(vehicle.odometerKm) : '0');
   const [odoSaved, setOdoSaved] = useState(false);
 
+  // Add vehicle form state (shown when vehicles.length === 0)
+  const [name, setName] = useState('AKT NKD 125');
+  const [plate, setPlate] = useState('');
+  const [ccRaw, setCcRaw] = useState('125');
+  const [kmRaw, setKmRaw] = useState('0');
+  const [tankRaw, setTankRaw] = useState('10');
+
+  const handleAddVehicleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    onAddVehicle({
+      name: name.trim(),
+      type: 'moto',
+      brandModel: name.trim(),
+      displacementCc: Math.max(50, toIntCop(ccRaw) || 125),
+      plate: plate.trim().toUpperCase() || 'SIN PLACA',
+      fuelType: 'Gasolina Corriente',
+      tankCapacityLiters: Number.parseFloat(tankRaw) || 10,
+      odometerKm: Math.max(0, toIntCop(kmRaw)),
+    });
+  };
+
   if (!vehicle) {
     return (
-      <div className="cf-surface rounded-2xl p-6 text-sm text-[var(--cf-text-muted)]">
-        No hay motos registradas.
+      <div className="space-y-6">
+        <div>
+          <h2 className="text-lg font-semibold">Mi Moto</h2>
+          <p className="text-xs text-[var(--cf-text-muted)]">
+            Registra tu moto real para controlar tanqueos, km/galón y alertas de cambio de aceite o repuestos
+          </p>
+        </div>
+
+        <form onSubmit={handleAddVehicleSubmit} className="cf-surface rounded-2xl p-5 sm:p-6 space-y-4 max-w-2xl">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-xl bg-[var(--cf-accent-soft)] text-[var(--cf-accent)] flex items-center justify-center">
+              <Bike className="w-5 h-5" />
+            </span>
+            <div>
+              <h3 className="text-sm font-semibold">Registrar mi moto</h3>
+              <p className="text-xs text-[var(--cf-text-muted)]">
+                Se crearán también alertas automáticas de cambio de aceite, frenos y kit de arrastre
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-[var(--cf-text-muted)] mb-1">Modelo / Nombre</label>
+              <input
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Ej: AKT NKD 125, Boxer CT 100"
+                className="cf-input w-full min-h-[42px] px-3 rounded-xl text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-[var(--cf-text-muted)] mb-1">Placa</label>
+              <input
+                value={plate}
+                onChange={(e) => setPlate(e.target.value)}
+                placeholder="Ej: ABC-12D"
+                className="cf-input w-full min-h-[42px] px-3 rounded-xl text-sm uppercase"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-[var(--cf-text-muted)] mb-1">Cilindraje (cc)</label>
+              <input
+                type="number"
+                inputMode="numeric"
+                value={ccRaw}
+                onChange={(e) => setCcRaw(e.target.value)}
+                className="cf-input w-full min-h-[42px] px-3 rounded-xl font-mono-num text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-[var(--cf-text-muted)] mb-1">Kilometraje actual (km)</label>
+              <input
+                type="number"
+                inputMode="numeric"
+                value={kmRaw}
+                onChange={(e) => setKmRaw(e.target.value)}
+                className="cf-input w-full min-h-[42px] px-3 rounded-xl font-mono-num text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-[var(--cf-text-muted)] mb-1">Capacidad tanque (Litros)</label>
+              <input
+                type="number"
+                step="0.5"
+                value={tankRaw}
+                onChange={(e) => setTankRaw(e.target.value)}
+                className="cf-input w-full min-h-[42px] px-3 rounded-xl font-mono-num text-sm"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            className="cf-btn-primary min-h-[44px] px-5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
+          >
+            <Plus className="w-4 h-4" />
+            Guardar mi moto
+          </button>
+        </form>
       </div>
     );
   }

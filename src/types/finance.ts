@@ -1,88 +1,30 @@
 export type ThemeId = 'verde' | 'azul' | 'rojo' | 'monocromo';
 
-export type InstitutionType =
-  | 'banco'
-  | 'fintech'
-  | 'cooperativa'
-  | 'plataforma'
-  | 'caja_fisica'
-  | 'persona'
-  | 'empresa'
-  | 'otra';
-
-export type ProductType =
+export type RealProductKind =
+  | 'billetera_digital'
   | 'cuenta_ahorros'
-  | 'deposito_bajo_monto'
+  | 'cajita_rentable'
   | 'efectivo'
-  | 'billetera_plataforma'
+  | 'tarjeta_credito'
   | 'cdt'
-  | 'otro';
+  | 'plataforma';
 
-export type AccountUsageType =
-  | 'DISPONIBLE'
-  | 'AHORRO'
-  | 'OPERATIVO'
-  | 'RESERVA'
-  | 'PLATAFORMA'
-  | 'RESTRINGIDO';
+export type ProductMoneyCategory = 'LIBRE' | 'APARTADO' | 'AHORRO' | 'PLATAFORMA' | 'PASIVO';
 
-export type ComponentType =
-  | 'SALDO_PRINCIPAL'
-  | 'CAJITA_REAL'
-  | 'BOLSILLO_REAL'
-  | 'EFECTIVO_BILLETERA'
-  | 'EFECTIVO_MONEDAS'
-  | 'EFECTIVO_CASA'
-  | 'SALDO_PLATAFORMA'
-  | 'CAPITAL_CDT'
-  | 'OTRO_SALDO';
-
-export interface Institution {
+export interface FinancialProduct {
   id: string;
   name: string;
-  type: InstitutionType;
-}
-
-export interface Product {
-  id: string;
-  institutionId: string;
-  name: string;
-  type: ProductType;
-}
-
-export interface Account {
-  id: string;
-  productId: string;
-  name: string;
-  componentType: ComponentType;
-  usageType: AccountUsageType;
-  openingBalanceCop: number;
+  institution: string;
+  kind: RealProductKind;
+  category: ProductMoneyCategory;
+  openingBalanceCop: number; // For tarjeta_credito, this is initial debt used (>= 0)
+  annualYieldPct?: number; // e.g. 12 for 12% E.A.
+  creditLimitCop?: number; // Only for tarjeta_credito
+  cutoffDay?: number; // Day of month (1-31) for tarjeta_credito
+  dueDay?: number; // Payment due day (1-31) for tarjeta_credito
+  linkedSettlementProductId?: string; // For plataforma (Uber -> Nequi)
+  notes?: string;
   createdAt: string;
-  archived?: boolean;
-}
-
-export type FundCategory = 'AHORRO' | 'OPERATIVO' | 'RESERVA';
-
-export interface Fund {
-  id: string;
-  accountId: string;
-  name: string;
-  category: FundCategory;
-  targetAmountCop?: number;
-  createdAt: string;
-}
-
-export type FundEntryType = 'ASIGNACION' | 'LIBERACION' | 'CONSUMO' | 'REVERSION';
-
-export interface FundEntry {
-  id: string;
-  fundId: string;
-  accountId: string;
-  type: FundEntryType;
-  amountCop: number;
-  dateIso: string;
-  note: string;
-  linkedMovementId?: string;
 }
 
 export type MovementType = 'INGRESO' | 'GASTO' | 'TRANSFERENCIA' | 'AJUSTE';
@@ -123,16 +65,31 @@ export interface Movement {
   concept: string;
   notes: string;
   origin: MovementOrigin;
-  linkedFundId?: string;
   linkedShiftId?: string;
   linkedVehicleRecordId?: string;
   linkedDebtId?: string;
   linkedCommitmentId?: string;
-  linkedSettlementId?: string;
+  linkedTransitId?: string;
   voided: boolean;
   voidedAt?: string;
   voidReason?: string;
   editHistory: MovementEditSnapshot[];
+}
+
+export interface UberInTransit {
+  id: string;
+  idempotencyKey: string;
+  fromProductId: string;
+  toProductId: string;
+  amountCop: number;
+  cutoffDateIso: string;
+  expectedArrivalLabel: string;
+  status: 'EN_TRANSITO' | 'CONFIRMADO' | 'ANULADO';
+  confirmedAtIso?: string;
+  receivedAmountCop?: number;
+  outgoingMovementId: string;
+  incomingMovementId?: string;
+  notes: string;
 }
 
 export interface UberPass {
@@ -174,22 +131,6 @@ export interface WorkShift {
   accountReconciliations: ShiftAccountReconciliation[];
 }
 
-export interface UberSettlement {
-  id: string;
-  idempotencyKey: string;
-  periodLabel: string;
-  expectedCop: number;
-  receivedCop: number;
-  feeCop: number;
-  fromAccountId: string;
-  toAccountId: string;
-  dateIso: string;
-  status: 'RECIBIDA' | 'ANULADA';
-  movementId: string;
-  feeMovementId?: string;
-  notes: string;
-}
-
 export interface ReconciliationRecord {
   id: string;
   accountId: string;
@@ -200,7 +141,6 @@ export interface ReconciliationRecord {
   source: 'EFECTIVO_CONTEO' | 'JORNADA' | 'MANUAL';
   notes: string;
   denominations?: Record<string, number>;
-  adjustmentMovementId?: string;
 }
 
 export type MaintenanceConcept =
@@ -350,15 +290,11 @@ export interface FinanceState {
   schemaVersion: number;
   theme: ThemeId;
   weeklyConfig: WeeklyProjectionConfig;
-  institutions: Institution[];
-  products: Product[];
-  accounts: Account[];
-  funds: Fund[];
-  fundEntries: FundEntry[];
+  products: FinancialProduct[];
   movements: Movement[];
+  uberInTransit: UberInTransit[];
   uberPasses: UberPass[];
   workShifts: WorkShift[];
-  uberSettlements: UberSettlement[];
   reconciliations: ReconciliationRecord[];
   vehicles: Vehicle[];
   fuelLogs: FuelLog[];

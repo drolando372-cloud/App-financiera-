@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
-import { X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Sparkles, X } from 'lucide-react';
 import { FinanceState, MaintenanceConcept, MovementType } from '../types/finance';
-import { computeAccountBalance, computeFundBalance, formatCOP, toIntCop, uid } from '../engine/accounting';
+import { computeProductBalance, formatCOP, toIntCop, uid } from '../engine/accounting';
+import { parseNaturalEntry } from '../engine/nlpParser';
 
 export type QuickActionKind = 'GASTO' | 'INGRESO' | 'TRANSFERENCIA' | 'DEUDA' | 'TANQUEO' | 'SERVICIO';
 
@@ -10,6 +11,8 @@ interface QuickActionSheetProps {
   initialKind?: QuickActionKind;
   state: FinanceState;
   onClose: () => void;
+  onGoToProducts: () => void;
+  onGoToMoto: () => void;
   onSubmitMovement: (payload: {
     idempotencyKey: string;
     type: MovementType;
@@ -19,7 +22,6 @@ interface QuickActionSheetProps {
     category: string;
     concept: string;
     notes?: string;
-    linkedFundId?: string;
   }) => string | null;
   onSubmitFuel: (payload: {
     idempotencyKey: string;
@@ -55,7 +57,7 @@ interface QuickActionSheetProps {
 const ACTION_TABS: Array<{ id: QuickActionKind; label: string }> = [
   { id: 'GASTO', label: 'Gasto' },
   { id: 'INGRESO', label: 'Ingreso' },
-  { id: 'TRANSFERENCIA', label: 'Transferir' },
+  { id: 'TRANSFERENCIA', label: 'Mover plata' },
   { id: 'TANQUEO', label: 'Tanqueo' },
   { id: 'SERVICIO', label: 'Servicio Moto' },
   { id: 'DEUDA', label: 'Pagar Deuda' },
@@ -66,17 +68,19 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
   initialKind = 'GASTO',
   state,
   onClose,
+  onGoToProducts,
+  onGoToMoto,
   onSubmitMovement,
   onSubmitFuel,
   onSubmitMaintenance,
   onSubmitDebtPayment,
 }) => {
+  const [smartText, setSmartText] = useState('');
   const [kind, setKind] = useState<QuickActionKind>(initialKind);
   const [amountRaw, setAmountRaw] = useState('');
-  const [accountId, setAccountId] = useState(() => state.accounts[0]?.id || '');
-  const [toAccountId, setToAccountId] = useState(() => state.accounts[1]?.id || state.accounts[0]?.id || '');
-  const [linkedFundId, setLinkedFundId] = useState('');
-  const [category, setCategory] = useState('Alimentación / Diario');
+  const [accountId, setAccountId] = useState(() => state.products[0]?.id || '');
+  const [toAccountId, setToAccountId] = useState(() => state.products[1]?.id || state.products[0]?.id || '');
+  const [category, setCategory] = useState('Alimentación');
   const [concept, setConcept] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -98,20 +102,63 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
   const [interestRaw, setInterestRaw] = useState('');
   const [feesRaw, setFeesRaw] = useState('');
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (open) {
       setKind(initialKind);
+      setSmartText('');
       setError(null);
-      if (!accountId && state.accounts[0]) setAccountId(state.accounts[0].id);
-      if (!vehicleId && state.vehicles[0]) setVehicleId(state.vehicles[0].id);
-      if (!debtId && activeDebts[0]) setDebtId(activeDebts[0].id);
+      if ((!accountId || !state.products.some((p) => p.id === accountId)) && state.products[0]) {
+        setAccountId(state.products[0].id);
+      }
+      if ((!toAccountId || !state.products.some((p) => p.id === toAccountId)) && state.products.length > 0) {
+        setToAccountId(state.products[1]?.id || state.products[0].id);
+      }
+      if ((!vehicleId || !state.vehicles.some((v) => v.id === vehicleId)) && state.vehicles[0]) {
+        setVehicleId(state.vehicles[0].id);
+      }
+      if (!debtId && activeDebts[0]) {
+        setDebtId(activeDebts[0].id);
+      }
     }
-  }, [open, initialKind, state.accounts, state.vehicles, activeDebts, accountId, vehicleId, debtId]);
+  }, [open, initialKind, state.products, state.vehicles, activeDebts, accountId, toAccountId, vehicleId, debtId]);
+
+  const parsedPreview = useMemo(() => {
+    if (!smartText.trim()) return null;
+    return parseNaturalEntry(smartText, state.products);
+  }, [smartText, state.products]);
+
+  const handleSmartInputChange = (val: string) => {
+    setSmartText(val);
+    if (!val.trim()) return;
+    const parsed = parseNaturalEntry(val, state.products);
+    if (parsed.type === 'INGRESO' || parsed.type === 'GASTO' || parsed.type === 'TRANSFERENCIA') {
+      setKind(parsed.type);
+    }
+    if (parsed.amountCop > 0) {
+      setAmountRaw(String(parsed.amountCop));
+    }
+    if (parsed.accountId) {
+      setAccountId(parsed.accountId);
+    }
+    if (parsed.toAccountId) {
+      setToAccountId(parsed.toAccountId);
+    }
+    setCategory(parsed.category);
+    setConcept(parsed.concept);
+  };
 
   const activeShift = state.workShifts.find((s) => s.status === 'ABIERTA');
-  const fundsForAccount = state.funds.filter((f) => f.accountId === accountId);
 
   if (!open) return null;
+
+  const formatProductOptionLabel = (p: FinanceState['products'][number]) => {
+    const bal = computeProductBalance(p, state.movements);
+    if (p.kind === 'tarjeta_credito') {
+      const avail = Math.max(0, (p.creditLimitCop || 0) - bal);
+      return `${p.name} (Deuda ${formatCOP(bal)} · Disp ${formatCOP(avail)})`;
+    }
+    return `${p.name} (${formatCOP(bal)})`;
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -129,15 +176,14 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
         toAccountId: kind === 'TRANSFERENCIA' ? toAccountId : undefined,
         category:
           kind === 'TRANSFERENCIA'
-            ? 'Transferencia entre cuentas'
+            ? 'Entre mis productos'
             : kind === 'INGRESO'
               ? category || 'Ingreso general'
               : category || 'Gasto general',
         concept:
           concept.trim() ||
-          (kind === 'TRANSFERENCIA' ? 'Movimiento entre cuentas propias' : category || kind.toLowerCase()),
+          (kind === 'TRANSFERENCIA' ? 'Movimiento entre mis productos' : category || kind.toLowerCase()),
         notes,
-        linkedFundId: kind === 'GASTO' && linkedFundId ? linkedFundId : undefined,
       });
     } else if (kind === 'TANQUEO') {
       err = onSubmitFuel({
@@ -178,6 +224,7 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
       return;
     }
 
+    setSmartText('');
     setAmountRaw('');
     setConcept('');
     setNotes('');
@@ -185,7 +232,6 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
     setOdometerRaw('');
     setInterestRaw('');
     setFeesRaw('');
-    setLinkedFundId('');
     onClose();
   };
 
@@ -194,26 +240,63 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Registrar operación"
+      aria-label="Anotar movimiento rápido"
     >
-      <div className="cf-surface w-full sm:max-w-lg rounded-t-2xl sm:rounded-xl max-h-[92dvh] flex flex-col overflow-hidden">
+      <div className="cf-surface w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl max-h-[92dvh] flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--cf-border)]">
           <div>
-            <h2 className="text-base font-semibold">Registrar operación</h2>
+            <h2 className="text-base font-semibold">Anotar rápido</h2>
             {activeShift && (
               <p className="text-xs text-[var(--cf-accent)] mt-0.5">
-                Jornada activa abierta · se vinculará automáticamente si aplica
+                Turno activo · se asocia automáticamente a tu jornada
               </p>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg hover:bg-white/5 text-[var(--cf-text-muted)]"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-white/5 text-[var(--cf-text-muted)]"
             aria-label="Cerrar"
           >
             <X className="w-5 h-5" />
           </button>
+        </div>
+
+        {/* Smart Natural Language Entry Box */}
+        <div className="px-5 pt-4 pb-3 border-b border-[var(--cf-border)] bg-white/[0.02] space-y-2">
+          <label className="flex items-center gap-1.5 text-xs font-semibold text-[var(--cf-accent)]">
+            <Sparkles className="w-3.5 h-3.5" />
+            Escribe natural (opcional) — se clasifica solo
+          </label>
+          <input
+            type="text"
+            value={smartText}
+            onChange={(e) => handleSmartInputChange(e.target.value)}
+            placeholder="Ej: tinto 5000 efectivo · tanqueo 22k nequi · gané 120mil"
+            className="cf-input w-full min-h-[44px] px-3.5 rounded-xl text-sm"
+            autoFocus
+          />
+          {parsedPreview && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--cf-text-muted)]">
+              <span>
+                Detectado:{' '}
+                <strong className="text-[var(--cf-text)]">
+                  {parsedPreview.type === 'GASTO'
+                    ? 'Gasto'
+                    : parsedPreview.type === 'INGRESO'
+                      ? 'Ingreso'
+                      : 'Mover plata'}
+                </strong>
+              </span>
+              {parsedPreview.amountCop > 0 && (
+                <span className="font-mono-num text-[var(--cf-accent)] font-semibold">
+                  {formatCOP(parsedPreview.amountCop)}
+                </span>
+              )}
+              <span>· {parsedPreview.category}</span>
+              {parsedPreview.matchedProductName && <span>· {parsedPreview.matchedProductName}</span>}
+            </div>
+          )}
         </div>
 
         <div className="px-5 pt-3 pb-2 border-b border-[var(--cf-border)] overflow-x-auto">
@@ -226,7 +309,7 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
                   setKind(tab.id);
                   setError(null);
                 }}
-                className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                   kind === tab.id
                     ? 'cf-btn-primary'
                     : 'bg-white/5 text-[var(--cf-text-muted)] hover:text-[var(--cf-text)]'
@@ -240,14 +323,47 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
 
         <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-4">
           {error && (
-            <div className="p-3 rounded-lg bg-red-500/15 border border-red-500/40 text-red-300 text-xs font-medium">
+            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-medium">
               {error}
             </div>
           )}
 
-          {kind === 'DEUDA' && activeDebts.length === 0 ? (
-            <div className="p-4 rounded-lg bg-white/5 text-sm text-[var(--cf-text-muted)]">
-              No tienes deudas pendientes registradas. Crea una obligación en la pestaña Deudas y Fijos.
+          {state.products.length === 0 ? (
+            <div className="p-4 rounded-xl bg-white/5 space-y-3 text-xs">
+              <p className="text-[var(--cf-text-muted)] leading-relaxed">
+                Todavía no has registrado ninguno de tus productos financieros reales (por ejemplo Nequi, Efectivo o tu
+                cuenta de banco). Agrégalo primero para poder anotar movimientos.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onGoToProducts();
+                }}
+                className="cf-btn-primary min-h-[40px] px-4 rounded-xl text-xs font-semibold"
+              >
+                Ir a agregar mi primer producto
+              </button>
+            </div>
+          ) : (kind === 'TANQUEO' || kind === 'SERVICIO') && state.vehicles.length === 0 ? (
+            <div className="p-4 rounded-xl bg-white/5 space-y-3 text-xs">
+              <p className="text-[var(--cf-text-muted)] leading-relaxed">
+                Aún no has registrado tu moto para llevar el conteo de tanqueos y servicios.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onGoToMoto();
+                }}
+                className="cf-btn-primary min-h-[40px] px-4 rounded-xl text-xs font-semibold"
+              >
+                Registrar mi moto ahora
+              </button>
+            </div>
+          ) : kind === 'DEUDA' && activeDebts.length === 0 ? (
+            <div className="p-4 rounded-xl bg-white/5 text-xs text-[var(--cf-text-muted)]">
+              No tienes deudas pendientes registradas. Crea una en la pestaña Deudas y Fijos.
             </div>
           ) : (
             <>
@@ -263,7 +379,7 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
                   value={amountRaw}
                   onChange={(e) => setAmountRaw(e.target.value)}
                   placeholder="Ej: 25000"
-                  className="cf-input w-full min-h-[44px] px-3.5 rounded-lg font-mono-num text-lg font-semibold"
+                  className="cf-input w-full min-h-[44px] px-3.5 rounded-xl font-mono-num text-lg font-semibold"
                 />
               </div>
 
@@ -271,22 +387,19 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
                 <div>
                   <label className="block text-xs font-medium text-[var(--cf-text-muted)] mb-1.5">
                     {kind === 'INGRESO'
-                      ? 'Cuenta que recibe'
+                      ? 'Producto que recibe'
                       : kind === 'TRANSFERENCIA'
-                        ? 'Desde la cuenta'
-                        : 'Cuenta que paga'}
+                        ? 'Desde el producto'
+                        : 'Producto con el que pagas'}
                   </label>
                   <select
                     value={accountId}
-                    onChange={(e) => {
-                      setAccountId(e.target.value);
-                      setLinkedFundId('');
-                    }}
-                    className="cf-input w-full min-h-[44px] px-3 rounded-lg text-sm"
+                    onChange={(e) => setAccountId(e.target.value)}
+                    className="cf-input w-full min-h-[44px] px-3 rounded-xl text-sm"
                   >
-                    {state.accounts.map((acc) => (
-                      <option key={acc.id} value={acc.id}>
-                        {acc.name} ({formatCOP(computeAccountBalance(acc, state.movements))})
+                    {state.products.map((prod) => (
+                      <option key={prod.id} value={prod.id}>
+                        {formatProductOptionLabel(prod)}
                       </option>
                     ))}
                   </select>
@@ -295,36 +408,16 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
                 {kind === 'TRANSFERENCIA' && (
                   <div>
                     <label className="block text-xs font-medium text-[var(--cf-text-muted)] mb-1.5">
-                      Hacia la cuenta
+                      Hacia el producto (o tarjeta a pagar)
                     </label>
                     <select
                       value={toAccountId}
                       onChange={(e) => setToAccountId(e.target.value)}
-                      className="cf-input w-full min-h-[44px] px-3 rounded-lg text-sm"
+                      className="cf-input w-full min-h-[44px] px-3 rounded-xl text-sm"
                     >
-                      {state.accounts.map((acc) => (
-                        <option key={acc.id} value={acc.id}>
-                          {acc.name} ({formatCOP(computeAccountBalance(acc, state.movements))})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                {kind === 'GASTO' && fundsForAccount.length > 0 && (
-                  <div>
-                    <label className="block text-xs font-medium text-[var(--cf-text-muted)] mb-1.5">
-                      Usar fondo / bolsillo (opcional)
-                    </label>
-                    <select
-                      value={linkedFundId}
-                      onChange={(e) => setLinkedFundId(e.target.value)}
-                      className="cf-input w-full min-h-[44px] px-3 rounded-lg text-sm"
-                    >
-                      <option value="">Saldo libre sin fondo</option>
-                      {fundsForAccount.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.name} ({formatCOP(computeFundBalance(f.id, state))})
+                      {state.products.map((prod) => (
+                        <option key={prod.id} value={prod.id}>
+                          {formatProductOptionLabel(prod)}
                         </option>
                       ))}
                     </select>
@@ -340,8 +433,8 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
                       type="text"
                       value={category}
                       onChange={(e) => setCategory(e.target.value)}
-                      placeholder={kind === 'INGRESO' ? 'Ej: Trabajo, Propina' : 'Ej: Comida, Peaje'}
-                      className="cf-input w-full min-h-[44px] px-3 rounded-lg text-sm"
+                      placeholder={kind === 'INGRESO' ? 'Ej: Trabajo, Propina' : 'Ej: Antojos / Café, Comida'}
+                      className="cf-input w-full min-h-[44px] px-3 rounded-xl text-sm"
                     />
                   </div>
                 )}
@@ -352,12 +445,12 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-medium text-[var(--cf-text-muted)] mb-1.5">
-                        Vehículo
+                        Moto
                       </label>
                       <select
                         value={vehicleId}
                         onChange={(e) => setVehicleId(e.target.value)}
-                        className="cf-input w-full min-h-[44px] px-3 rounded-lg text-sm"
+                        className="cf-input w-full min-h-[44px] px-3 rounded-xl text-sm"
                       >
                         {state.vehicles.map((v) => (
                           <option key={v.id} value={v.id}>
@@ -376,7 +469,7 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
                         value={odometerRaw}
                         onChange={(e) => setOdometerRaw(e.target.value)}
                         placeholder="Ej: 18590"
-                        className="cf-input w-full min-h-[44px] px-3 rounded-lg font-mono-num text-sm"
+                        className="cf-input w-full min-h-[44px] px-3 rounded-xl font-mono-num text-sm"
                       />
                     </div>
                   </div>
@@ -393,7 +486,7 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
                           value={fuelVolume}
                           onChange={(e) => setFuelVolume(e.target.value)}
                           placeholder="Ej: 1.5"
-                          className="cf-input w-full min-h-[44px] px-3 rounded-lg font-mono-num text-sm"
+                          className="cf-input w-full min-h-[44px] px-3 rounded-xl font-mono-num text-sm"
                         />
                       </div>
                       <div>
@@ -403,7 +496,7 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
                         <select
                           value={fuelUnit}
                           onChange={(e) => setFuelUnit(e.target.value as 'galones' | 'litros')}
-                          className="cf-input w-full min-h-[44px] px-3 rounded-lg text-sm"
+                          className="cf-input w-full min-h-[44px] px-3 rounded-xl text-sm"
                         >
                           <option value="galones">Galones</option>
                           <option value="litros">Litros</option>
@@ -429,7 +522,7 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
                       <select
                         value={maintConcept}
                         onChange={(e) => setMaintConcept(e.target.value as MaintenanceConcept)}
-                        className="cf-input w-full min-h-[44px] px-3 rounded-lg text-sm"
+                        className="cf-input w-full min-h-[44px] px-3 rounded-xl text-sm"
                       >
                         <option value="aceite">Cambio de aceite</option>
                         <option value="filtro_aire">Filtro de aire</option>
@@ -458,7 +551,7 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
                     <select
                       value={debtId}
                       onChange={(e) => setDebtId(e.target.value)}
-                      className="cf-input w-full min-h-[44px] px-3 rounded-lg text-sm"
+                      className="cf-input w-full min-h-[44px] px-3 rounded-xl text-sm"
                     >
                       {activeDebts.map((d) => (
                         <option key={d.id} value={d.id}>
@@ -479,7 +572,7 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
                         value={interestRaw}
                         onChange={(e) => setInterestRaw(e.target.value)}
                         placeholder="0"
-                        className="cf-input w-full min-h-[44px] px-3 rounded-lg font-mono-num text-sm"
+                        className="cf-input w-full min-h-[44px] px-3 rounded-xl font-mono-num text-sm"
                       />
                     </div>
                     <div>
@@ -493,7 +586,7 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
                         value={feesRaw}
                         onChange={(e) => setFeesRaw(e.target.value)}
                         placeholder="0"
-                        className="cf-input w-full min-h-[44px] px-3 rounded-lg font-mono-num text-sm"
+                        className="cf-input w-full min-h-[44px] px-3 rounded-xl font-mono-num text-sm"
                       />
                     </div>
                   </div>
@@ -502,14 +595,14 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-[var(--cf-text-muted)] mb-1.5">
-                  Concepto / Nota breve
+                  Concepto / Nota
                 </label>
                 <input
                   type="text"
                   value={concept}
                   onChange={(e) => setConcept(e.target.value)}
-                  placeholder="Descripción rápida de la operación"
-                  className="cf-input w-full min-h-[44px] px-3 rounded-lg text-sm"
+                  placeholder="Ej: Tinto, Almuerzo, Tanqueo..."
+                  className="cf-input w-full min-h-[44px] px-3 rounded-xl text-sm"
                 />
               </div>
 
@@ -517,15 +610,15 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="min-h-[44px] px-4 rounded-lg border border-[var(--cf-border-strong)] text-sm font-medium hover:bg-white/5"
+                  className="min-h-[44px] px-4 rounded-xl border border-[var(--cf-border-strong)] text-sm font-medium hover:bg-white/5"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="cf-btn-primary min-h-[44px] px-5 rounded-lg text-sm font-semibold"
+                  className="cf-btn-primary min-h-[44px] px-5 rounded-xl text-sm font-semibold"
                 >
-                  Guardar en libro
+                  Confirmar y guardar
                 </button>
               </div>
             </>

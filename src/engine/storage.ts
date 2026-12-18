@@ -1,10 +1,9 @@
 import { BackupEnvelope, FinanceState } from '../types/finance';
-import { CURRENT_SCHEMA_VERSION, createStarterDemoState } from './accounting';
+import { CURRENT_SCHEMA_VERSION, createEmptyState } from './accounting';
 
-export const STORAGE_KEY = 'control_financiero_v1';
-export const STORAGE_PREV_KEY = 'control_financiero_v1_prev';
-export const STORAGE_PRE_RESTORE_KEY = 'control_financiero_pre_restore';
-export const MAX_BACKUP_BYTES = 10 * 1024 * 1024; // 10 MB
+export const STORAGE_KEY = 'control_financiero_v2';
+export const STORAGE_PREV_KEY = 'control_financiero_v2_prev';
+export const MAX_BACKUP_BYTES = 10 * 1024 * 1024;
 
 declare global {
   interface Window {
@@ -22,7 +21,6 @@ export function isRunningInAndroidBridge(): boolean {
   return Boolean(typeof window !== 'undefined' && window.AndroidBridge && window.AndroidBridge.exportBackup);
 }
 
-// Pure JS SHA-256 fallback if WebCrypto is unavailable in restricted file:// WebViews
 function sha256Fallback(ascii: string): string {
   const rightRotate = (value: number, amount: number) => (value >>> amount) | (value << (32 - amount));
   const mathPow = Math.pow;
@@ -30,7 +28,6 @@ function sha256Fallback(ascii: string): string {
   let result = '';
   const words: number[] = [];
   const asciiBitLength = ascii.length * 8;
-
   const hash: number[] = [];
   const k: number[] = [];
   let primeCounter = 0;
@@ -108,7 +105,7 @@ export async function computeSha256Hex(text: string): Promise<string> {
         .map((b) => b.toString(16).padStart(2, '0'))
         .join('');
     } catch {
-      // Fallback below
+      // Fallback
     }
   }
   let binary = '';
@@ -122,10 +119,10 @@ export function loadState(): { state: FinanceState; warning?: string } {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      const starter = createStarterDemoState();
-      const saveRes = saveState(starter);
+      const clean = createEmptyState('verde');
+      const saveRes = saveState(clean);
       return {
-        state: starter,
+        state: clean,
         warning: saveRes.ok ? undefined : saveRes.error,
       };
     }
@@ -138,20 +135,20 @@ export function loadState(): { state: FinanceState; warning?: string } {
         if (validateFinanceStateSchema(prevParsed).valid) {
           return {
             state: prevParsed as FinanceState,
-            warning: 'Se recuperó la copia previa de seguridad porque el estado principal tenía inconsistencias.',
+            warning: 'Se recuperó la copia previa de seguridad porque los datos principales tenían un fallo.',
           };
         }
       }
       return {
-        state: createStarterDemoState(),
-        warning: `Datos locales inválidos (${check.reason}). Se inició un estado limpio.`,
+        state: createEmptyState('verde'),
+        warning: `Datos locales inválidos (${check.reason}). Se inició en limpio.`,
       };
     }
     return { state: parsed as FinanceState };
   } catch (err) {
     return {
-      state: createStarterDemoState(),
-      warning: `No se pudo leer el almacenamiento local: ${err instanceof Error ? err.message : 'Error desconocido'}`,
+      state: createEmptyState('verde'),
+      warning: `No se pudo leer el almacenamiento local: ${err instanceof Error ? err.message : 'Error'}`,
     };
   }
 }
@@ -164,7 +161,7 @@ export function saveState(state: FinanceState): { ok: boolean; error?: string } 
       try {
         localStorage.setItem(STORAGE_PREV_KEY, previous);
       } catch {
-        // Non-fatal if prev snapshot fails due to tight quota, try saving main key
+        // Ignore if tight quota
       }
     }
     localStorage.setItem(STORAGE_KEY, serialized);
@@ -172,14 +169,14 @@ export function saveState(state: FinanceState): { ok: boolean; error?: string } 
     if (readBack !== serialized) {
       return {
         ok: false,
-        error: 'Error crítico de persistencia: los datos escritos no coinciden con la verificación en localStorage.',
+        error: 'Error al verificar el guardado en el dispositivo.',
       };
     }
     return { ok: true };
   } catch (err) {
     return {
       ok: false,
-      error: `No se pudo guardar en el dispositivo (${err instanceof Error ? err.message : 'espacio lleno o permiso denegado'}). Exporta un respaldo de inmediato.`,
+      error: `No se pudo guardar (${err instanceof Error ? err.message : 'espacio lleno'}). Exporta una copia.`,
     };
   }
 }
@@ -190,18 +187,14 @@ export function validateFinanceStateSchema(obj: unknown): { valid: boolean; reas
   }
   const s = obj as Record<string, unknown>;
   if (typeof s.schemaVersion !== 'number') {
-    return { valid: false, reason: 'Falta schemaVersion numérico.' };
+    return { valid: false, reason: 'Falta schemaVersion.' };
   }
   const requiredArrays = [
-    'institutions',
     'products',
-    'accounts',
-    'funds',
-    'fundEntries',
     'movements',
+    'uberInTransit',
     'uberPasses',
     'workShifts',
-    'uberSettlements',
     'reconciliations',
     'vehicles',
     'fuelLogs',
@@ -214,12 +207,12 @@ export function validateFinanceStateSchema(obj: unknown): { valid: boolean; reas
   ];
   for (const key of requiredArrays) {
     if (!Array.isArray(s[key])) {
-      return { valid: false, reason: `La colección "${key}" debe ser un arreglo.` };
+      return { valid: false, reason: `Falta el arreglo "${key}".` };
     }
   }
-  for (const acc of s.accounts as Array<Record<string, unknown>>) {
-    if (typeof acc.id !== 'string' || typeof acc.name !== 'string' || typeof acc.openingBalanceCop !== 'number') {
-      return { valid: false, reason: 'Estructura de cuenta inválida.' };
+  for (const prod of s.products as Array<Record<string, unknown>>) {
+    if (typeof prod.id !== 'string' || typeof prod.name !== 'string' || typeof prod.openingBalanceCop !== 'number') {
+      return { valid: false, reason: 'Estructura de producto financiero inválida.' };
     }
   }
   for (const mov of s.movements as Array<Record<string, unknown>>) {
@@ -257,7 +250,7 @@ export async function parseAndVerifyBackup(
   }
   const byteLength = new TextEncoder().encode(rawText).length;
   if (byteLength > MAX_BACKUP_BYTES) {
-    return { ok: false, error: 'El archivo excede el límite máximo permitido de 10 MB.' };
+    return { ok: false, error: 'El archivo supera el límite de 10 MB.' };
   }
 
   let parsed: unknown;
@@ -268,18 +261,18 @@ export async function parseAndVerifyBackup(
   }
 
   if (!parsed || typeof parsed !== 'object') {
-    return { ok: false, error: 'Formato de respaldo inválido.' };
+    return { ok: false, error: 'Formato inválido.' };
   }
 
   const env = parsed as Partial<BackupEnvelope>;
   if (env.app !== 'ControlFinanciero') {
-    return { ok: false, error: 'El archivo no corresponde a Control Financiero.' };
+    return { ok: false, error: 'El archivo no pertenece a Control Financiero.' };
   }
   if (typeof env.checksumSha256 !== 'string' || env.checksumSha256.length !== 64) {
-    return { ok: false, error: 'Checksum SHA-256 ausente o con formato incorrecto.' };
+    return { ok: false, error: 'Falta la firma de verificación SHA-256.' };
   }
   if (!env.payload) {
-    return { ok: false, error: 'El respaldo no contiene datos (payload).' };
+    return { ok: false, error: 'La copia no tiene datos.' };
   }
 
   const schemaCheck = validateFinanceStateSchema(env.payload);
@@ -291,7 +284,7 @@ export async function parseAndVerifyBackup(
   if (computedHash !== env.checksumSha256) {
     return {
       ok: false,
-      error: 'Verificación SHA-256 fallida: el archivo fue modificado o está corrupto. Tus datos actuales no se alteraron.',
+      error: 'Archivo dañado o alterado (SHA-256 no coincide). Tus datos actuales siguen intactos.',
     };
   }
 

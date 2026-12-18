@@ -42,9 +42,9 @@ export const LedgerView: React.FC<LedgerViewProps> = ({ state, onEditMovement, o
 
   const accountNameMap = useMemo(() => {
     const map: Record<string, string> = {};
-    state.accounts.forEach((a) => (map[a.id] = a.name));
+    state.products.forEach((a) => (map[a.id] = a.name));
     return map;
-  }, [state.accounts]);
+  }, [state.products]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -269,13 +269,13 @@ export const LedgerView: React.FC<LedgerViewProps> = ({ state, onEditMovement, o
                 />
               </div>
               <div>
-                <label className="block text-xs text-[var(--cf-text-muted)] mb-1">Cuenta</label>
+                <label className="block text-xs text-[var(--cf-text-muted)] mb-1">Producto</label>
                 <select
                   value={editAccountId}
                   onChange={(e) => setEditAccountId(e.target.value)}
                   className="cf-input w-full min-h-[42px] px-3 rounded-xl text-sm"
                 >
-                  {state.accounts.map((a) => (
+                  {state.products.map((a) => (
                     <option key={a.id} value={a.id}>
                       {a.name}
                     </option>
@@ -284,13 +284,13 @@ export const LedgerView: React.FC<LedgerViewProps> = ({ state, onEditMovement, o
               </div>
               {editingMov.type === 'TRANSFERENCIA' && (
                 <div>
-                  <label className="block text-xs text-[var(--cf-text-muted)] mb-1">Cuenta destino</label>
+                  <label className="block text-xs text-[var(--cf-text-muted)] mb-1">Producto destino</label>
                   <select
                     value={editToAccountId}
                     onChange={(e) => setEditToAccountId(e.target.value)}
                     className="cf-input w-full min-h-[42px] px-3 rounded-xl text-sm"
                   >
-                    {state.accounts.map((a) => (
+                    {state.products.map((a) => (
                       <option key={a.id} value={a.id}>
                         {a.name}
                       </option>

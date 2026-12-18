@@ -9,11 +9,13 @@ import {
   ArrowLeftRight,
   Fuel,
   Play,
+  Clock,
+  Wallet,
 } from 'lucide-react';
 import { FinanceState } from '../types/finance';
 import {
-  computeAccountBalance,
   computeLiquiditySummary,
+  computeProductBalance,
   computeWeeklyProjection,
   formatCOP,
   toIntCop,
@@ -26,6 +28,11 @@ interface DashboardViewProps {
   onNavigate: (tab: string) => void;
   onOpenQuickAction: (kind: QuickActionKind) => void;
   onUpdateWeeklyConfig: (cfg: FinanceState['weeklyConfig']) => void;
+  onConfirmUberTransit: (payload: {
+    transitId: string;
+    toProductId: string;
+    receivedAmountCop: number;
+  }) => string | null;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -33,6 +40,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onNavigate,
   onOpenQuickAction,
   onUpdateWeeklyConfig,
+  onConfirmUberTransit,
 }) => {
   const liquidity = computeLiquiditySummary(state);
   const projection = computeWeeklyProjection(state);
@@ -41,7 +49,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [goalInput, setGoalInput] = useState(String(state.weeklyConfig.weeklyWorkGoalCop));
   const [savingsInput, setSavingsInput] = useState(String(state.weeklyConfig.weeklySavingsGoalCop));
 
+  const [confirmingTransitId, setConfirmingTransitId] = useState<string | null>(null);
+  const [confirmAmountRaw, setConfirmAmountRaw] = useState('');
+  const [confirmDestId, setConfirmDestId] = useState('');
+  const [transitError, setTransitError] = useState<string | null>(null);
+
   const activeShift = state.workShifts.find((s) => s.status === 'ABIERTA');
+  const pendingTransits = state.uberInTransit.filter((t) => t.status === 'EN_TRANSITO');
+  const liquidDestinations = state.products.filter(
+    (p) => p.kind !== 'plataforma' && p.kind !== 'tarjeta_credito'
+  );
 
   const expenseBreakdown = useMemo(() => {
     const map = new Map<string, number>();
@@ -88,12 +105,162 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     setEditingGoal(false);
   };
 
+  const handleConfirmTransitSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!confirmingTransitId) return;
+    setTransitError(null);
+    const err = onConfirmUberTransit({
+      transitId: confirmingTransitId,
+      toProductId: confirmDestId,
+      receivedAmountCop: toIntCop(confirmAmountRaw),
+    });
+    if (err) {
+      setTransitError(err);
+      return;
+    }
+    setConfirmingTransitId(null);
+  };
+
   const dailyGoalTarget = Math.round(
     projection.weeklyTargetCop / Math.max(1, state.weeklyConfig.workDaysPerWeek || 6)
   );
 
   return (
     <div className="space-y-6">
+      {/* First-time Clean Onboarding Banner */}
+      {state.products.length === 0 && (
+        <section className="cf-surface-elevated rounded-2xl p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1 max-w-xl">
+            <h2 className="text-base font-semibold">Bienvenido a tu control financiero</h2>
+            <p className="text-xs text-[var(--cf-text-muted)] leading-relaxed">
+              Empezamos desde cero sin cuentas inventadas. Registra tus productos reales (Nequi, Bancolombia, Cajita
+              Nu, Efectivo, Tarjeta de Crédito o Billetera Uber) para ver tu dinero real.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('cuentas')}
+            className="cf-btn-primary min-h-[44px] px-5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 shrink-0"
+          >
+            <Wallet className="w-4 h-4" />
+            Agregar mis productos reales
+          </button>
+        </section>
+      )}
+
+      {/* Pending Uber In-Transit Banner */}
+      {pendingTransits.length > 0 && (
+        <section className="cf-surface rounded-2xl p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Clock className="w-4 h-4 text-amber-300" />
+              <h3 className="text-sm font-semibold">Pagos de Uber en camino (En tránsito)</h3>
+            </div>
+            <span className="text-xs text-[var(--cf-text-muted)]">
+              Cuentan en tu patrimonio sin descuadrar tu cuenta destino hasta que confirmes
+            </span>
+          </div>
+
+          {transitError && (
+            <p className="text-xs text-rose-300 bg-rose-500/10 p-2.5 rounded-xl border border-rose-500/30">
+              {transitError}
+            </p>
+          )}
+
+          <div className="space-y-2.5">
+            {pendingTransits.map((tr) => {
+              const destProd = state.products.find((p) => p.id === tr.toProductId);
+              const isConfirming = confirmingTransitId === tr.id;
+
+              return (
+                <div
+                  key={tr.id}
+                  className="p-3.5 rounded-xl bg-white/[0.03] border border-[var(--cf-border)] space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-semibold">
+                        {formatCOP(tr.amountCop)} hacia {destProd?.name || 'tu cuenta'}
+                      </p>
+                      <p className="text-xs text-[var(--cf-text-muted)]">
+                        Llegada esperada: {tr.expectedArrivalLabel} · Corte{' '}
+                        {new Date(tr.cutoffDateIso).toLocaleDateString('es-CO')}
+                      </p>
+                    </div>
+                    {!isConfirming && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmingTransitId(tr.id);
+                          setConfirmAmountRaw(String(tr.amountCop));
+                          setConfirmDestId(tr.toProductId || liquidDestinations[0]?.id || '');
+                          setTransitError(null);
+                        }}
+                        className="cf-btn-primary min-h-[40px] px-4 rounded-xl text-xs font-semibold"
+                      >
+                        Confirmar que ya llegó
+                      </button>
+                    )}
+                  </div>
+
+                  {isConfirming && (
+                    <form
+                      onSubmit={handleConfirmTransitSubmit}
+                      className="pt-2 border-t border-[var(--cf-border)] grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end"
+                    >
+                      <div>
+                        <label className="block text-[11px] text-[var(--cf-text-muted)] mb-1">
+                          Valor recibido (COP)
+                        </label>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          required
+                          value={confirmAmountRaw}
+                          onChange={(e) => setConfirmAmountRaw(e.target.value)}
+                          className="cf-input w-full min-h-[38px] px-3 rounded-lg font-mono-num text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-[var(--cf-text-muted)] mb-1">
+                          Cuenta que lo recibió
+                        </label>
+                        <select
+                          value={confirmDestId}
+                          onChange={(e) => setConfirmDestId(e.target.value)}
+                          className="cf-input w-full min-h-[38px] px-3 rounded-lg text-sm"
+                        >
+                          {liquidDestinations.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="submit"
+                          className="cf-btn-primary min-h-[38px] px-4 rounded-lg text-xs font-semibold"
+                        >
+                          Confirmar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmingTransitId(null)}
+                          className="min-h-[38px] px-3 rounded-lg border border-[var(--cf-border-strong)] text-xs"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Quick Action Bar */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         <button
@@ -106,7 +273,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </span>
           <div>
             <p className="text-sm font-semibold">Anotar gasto</p>
-            <p className="text-[11px] text-[var(--cf-text-muted)]">Comida, compras</p>
+            <p className="text-[11px] text-[var(--cf-text-muted)]">Ej: tinto 5000</p>
           </div>
         </button>
 
@@ -134,7 +301,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </span>
           <div>
             <p className="text-sm font-semibold">Mover plata</p>
-            <p className="text-[11px] text-[var(--cf-text-muted)]">Entre mis cuentas</p>
+            <p className="text-[11px] text-[var(--cf-text-muted)]">O pagar tarjeta</p>
           </div>
         </button>
 
@@ -158,20 +325,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="lg:col-span-7 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <p className="text-xs font-medium text-[var(--cf-text-muted)]">Total en tus cuentas</p>
+              <p className="text-xs font-medium text-[var(--cf-text-muted)]">Total en tus productos (incl. tránsito)</p>
               <h2 className="font-mono-num text-3xl sm:text-4xl font-bold tracking-tight mt-1">
                 {formatCOP(liquidity.totalAssetsCop)}
               </h2>
               <p className="text-xs text-[var(--cf-text-muted)] mt-1.5 flex flex-wrap items-center gap-2">
                 <span>
-                  Debes:{' '}
+                  Deudas y tarjetas:{' '}
                   <strong className="font-mono-num text-rose-400">
                     {formatCOP(liquidity.totalLiabilitiesCop)}
                   </strong>
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>
-                  Lo tuyo libre de deudas:{' '}
+                  Patrimonio neto:{' '}
                   <strong
                     className={`font-mono-num ${
                       liquidity.netWorthCop >= 0 ? 'text-emerald-400' : 'text-rose-400'
@@ -181,6 +348,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </strong>
                 </span>
               </p>
+              {liquidity.monthlyEstimatedYieldCop > 0 && (
+                <p className="text-xs text-emerald-400 mt-1">
+                  Tus ahorros generan aprox. +{formatCOP(liquidity.monthlyEstimatedYieldCop)}/mes
+                </p>
+              )}
             </div>
 
             <button
@@ -193,23 +365,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-3 pt-3 border-t border-[var(--cf-border)]">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-[var(--cf-border)]">
             <div>
-              <p className="text-[11px] text-[var(--cf-text-muted)]">Libre para gastar</p>
-              <p className="font-mono-num text-base sm:text-lg font-bold text-emerald-400 mt-0.5">
+              <p className="text-[11px] text-[var(--cf-text-muted)]">Libre</p>
+              <p className="font-mono-num text-base font-bold text-emerald-400 mt-0.5">
                 {formatCOP(liquidity.dineroDisponibleCop)}
               </p>
             </div>
             <div>
-              <p className="text-[11px] text-[var(--cf-text-muted)]">Apartado / Uber</p>
-              <p className="font-mono-num text-base sm:text-lg font-bold text-amber-300 mt-0.5">
+              <p className="text-[11px] text-[var(--cf-text-muted)]">Apartado</p>
+              <p className="font-mono-num text-base font-bold text-amber-300 mt-0.5">
                 {formatCOP(liquidity.dineroReservadoCop)}
               </p>
             </div>
             <div>
               <p className="text-[11px] text-[var(--cf-text-muted)]">Ahorro</p>
-              <p className="font-mono-num text-base sm:text-lg font-bold text-sky-400 mt-0.5">
+              <p className="font-mono-num text-base font-bold text-sky-400 mt-0.5">
                 {formatCOP(liquidity.ahorroMetasCop)}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-[var(--cf-text-muted)]">Uber + Tránsito</p>
+              <p className="font-mono-num text-base font-bold text-violet-300 mt-0.5">
+                {formatCOP(liquidity.uberWalletCop + liquidity.enTransitoCop)}
               </p>
             </div>
           </div>
@@ -220,10 +398,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             centerLabel="Distribución"
             centerValue={formatCOP(liquidity.totalAssetsCop)}
             segments={[
-              { label: 'Libre para gastar', value: liquidity.dineroDisponibleCop, color: '#10b981' },
-              { label: 'Apartado / Operativo', value: Math.max(0, liquidity.dineroReservadoCop - liquidity.uberWalletCop), color: '#f59e0b' },
-              { label: 'Por bajar de Uber', value: Math.max(0, liquidity.uberWalletCop), color: '#a78bfa' },
-              { label: 'Ahorro y metas', value: liquidity.ahorroMetasCop, color: '#38bdf8' },
+              { label: 'Libre', value: liquidity.dineroDisponibleCop, color: '#10b981' },
+              { label: 'Apartado', value: liquidity.dineroReservadoCop, color: '#f59e0b' },
+              { label: 'Ahorro', value: liquidity.ahorroMetasCop, color: '#38bdf8' },
+              { label: 'En Uber', value: liquidity.uberWalletCop, color: '#a78bfa' },
+              { label: 'Uber en tránsito', value: liquidity.enTransitoCop, color: '#fb7185' },
             ]}
           />
         </div>
@@ -350,7 +529,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </section>
 
-      {/* Bottom Grid: Expense Breakdown Chart + Accounts & Upcoming Bills */}
+      {/* Bottom Grid: Expense Breakdown Chart + Products & Upcoming Bills */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <section className="cf-surface rounded-2xl p-5 space-y-4">
           <h3 className="text-sm font-semibold">¿En qué se ha ido la plata? (30 días)</h3>
@@ -359,32 +538,48 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         <section className="cf-surface rounded-2xl p-5 space-y-3">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold">Tus cuentas</h3>
+            <h3 className="text-sm font-semibold">Tus productos</h3>
             <button
               type="button"
               onClick={() => onNavigate('cuentas')}
               className="text-xs text-[var(--cf-accent)] hover:underline inline-flex items-center gap-1"
             >
-              Ver todas <ArrowRight className="w-3.5 h-3.5" />
+              Administrar <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
-          <div className="divide-y divide-[var(--cf-border)]">
-            {state.accounts.map((acc) => {
-              const bal = computeAccountBalance(acc, state.movements);
-              return (
-                <div key={acc.id} className="py-2.5 flex items-center justify-between gap-3">
-                  <span className="text-sm font-medium truncate">{acc.name}</span>
-                  <span
-                    className={`font-mono-num text-sm font-semibold ${
-                      bal < 0 ? 'text-rose-400' : 'text-[var(--cf-text)]'
-                    }`}
-                  >
-                    {formatCOP(bal)}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
+          {state.products.length === 0 ? (
+            <p className="text-xs text-[var(--cf-text-muted)] py-4">
+              Aún no agregas productos. Ve a Mis Productos para crear los tuyos.
+            </p>
+          ) : (
+            <div className="divide-y divide-[var(--cf-border)]">
+              {state.products.map((prod) => {
+                const bal = computeProductBalance(prod, state.movements);
+                const isCard = prod.kind === 'tarjeta_credito';
+                return (
+                  <div key={prod.id} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium truncate">{prod.name}</p>
+                      <p className="text-[11px] text-[var(--cf-text-muted)]">
+                        {isCard
+                          ? 'Tarjeta de crédito (deuda)'
+                          : prod.kind === 'plataforma'
+                            ? 'Plataforma'
+                            : prod.category.charAt(0) + prod.category.slice(1).toLowerCase()}
+                      </p>
+                    </div>
+                    <span
+                      className={`font-mono-num text-sm font-semibold shrink-0 ${
+                        isCard || bal < 0 ? 'text-rose-400' : 'text-[var(--cf-text)]'
+                      }`}
+                    >
+                      {isCard ? `Debe ${formatCOP(bal)}` : formatCOP(bal)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         <section className="cf-surface rounded-2xl p-5 space-y-3">
