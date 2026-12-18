@@ -1,0 +1,1002 @@
+CONTROL FINANCIERO
+ESPECIFICACIÓN FUNCIONAL, CONTABLE Y OPERATIVA INTEGRAL
+Documento de reconstrucción basado en la versión fuente entregada
+Candidata identificada en README: QA5.15 — Control integral
+Fecha del documento: 16 de diciembre de 2026
+Moneda de operación: pesos colombianos (COP)
+
+======================================================================
+0. PROPÓSITO Y ALCANCE DE ESTE DOCUMENTO
+======================================================================
+
+Este documento explica para qué fue diseñada la aplicación Control Financiero, qué problema debía resolver, qué debía hacer cada módulo, cómo se relacionan sus datos y cuáles son las reglas que gobiernan el registro de dinero. Se presta especial atención al funcionamiento real del módulo Trabajo/Uber y al cierre y conciliación de cada jornada.
+
+La fuente principal es el ZIP CONTROL_FINANCIERO_23_PROYECTO (1).zip, cuya carpeta raíz corresponde a CONTROL_FINANCIERO_QA5_5_4E_REPARADO. Se revisaron su README, planes maestros, arquitecturas, informes QA5.4 a QA5.15, documentación de conciliación y liquidez, y clases Kotlin relacionadas con el libro contable, trabajo, cuentas, obligaciones, fondos, vehículos y respaldos. También se consideraron decisiones funcionales anteriores del proyecto.
+
+IMPORTANTE: el documento distingue tres niveles:
+1. DISEÑO FUNCIONAL: lo que el producto pretende resolver y las reglas aprobadas.
+2. IMPLEMENTADO EN LA FUENTE: funciones presentes en el código/documentación de la candidata QA5.15.
+3. CERTIFICACIÓN PENDIENTE: lo que no se puede afirmar que funcione ya en el teléfono porque la propia entrega declara que faltan compilación Android real, Room/KSP/SQLCipher reales, migración cifrada y prueba manual en dispositivo.
+
+No se debe interpretar que todas las funciones descritas están certificadas en el teléfono. El ZIP contiene una candidata de código fuente, no una APK QA5.15 validada. El README declara Room v14 y versionCode 34; sin embargo, el archivo VERSION.txt contiene el número 23 como versión simple. Esta diferencia documental debe resolverse antes de generar o distribuir una compilación. No se debe asumir que VERSION.txt sustituye al versionCode de Android.
+
+La aplicación es un sistema personal de administración y contabilidad operativa. No es una simple calculadora de gastos, ni una hoja de presupuesto, ni una app que estime cuánto dinero debería haber. Su propósito es mantener un libro coherente de los activos monetarios, pasivos, ingresos, gastos, transferencias, reservas, compromisos y operaciones laborales; después presentar esa información de manera comprensible y conciliable.
+
+======================================================================
+1. OBJETIVO GENERAL DEL PRODUCTO
+======================================================================
+
+Control Financiero fue diseñado para responder de forma confiable preguntas como:
+
+- ¿Cuánto dinero tengo realmente?
+- ¿En qué institución, producto, billetera, cuenta o ubicación física está?
+- ¿Cuánto está libre para gastar?
+- ¿Cuánto está reservado para una finalidad concreta?
+- ¿Cuánto corresponde a ahorro y metas?
+- ¿Cuánto dinero está todavía en una plataforma como Uber y no ha llegado a una cuenta propia?
+- ¿Cuánto debo, a quién, cuándo vence y cuánto he pagado?
+- ¿Qué compromisos y gastos recurrentes se acercan?
+- ¿Cuánto produjo una jornada de trabajo y cuánto de esa producción se puede localizar en efectivo, Nequi, Uber u otros canales?
+- ¿Qué diferencias existen entre el saldo que dice el libro y el saldo observado en la aplicación bancaria o en el efectivo contado?
+- ¿Cuánto cuesta operar y mantener un vehículo de trabajo?
+- ¿Qué parte de mi dinero está comprometida y no debería gastarse en otra cosa?
+
+El producto debía transformar datos de diferentes lugares —efectivo, Nequi, Nu, DaviPlata, billeteras, cuentas bancarias, plataformas, obligaciones y registros laborales— en una única visión financiera, sin confundirlos ni sumarlos dos veces.
+
+La app debe ser útil para una persona que trabaja por jornadas, recibe dinero por varios canales, hace pagos desde distintas cuentas y necesita separar el dinero para gastos diarios, obligaciones, vehículo, ahorro y reservas.
+
+======================================================================
+2. PRINCIPIOS CONTABLES NO NEGOCIABLES
+======================================================================
+
+2.1. Una sola fuente de verdad
+
+El libro central de movimientos y cuentas es la autoridad para los saldos monetarios. El motor contable calcula y valida. Las pantallas, resúmenes, fichas y módulos especializados consultan ese libro; no crean saldos paralelos.
+
+2.2. Una operación, un registro, un saldo
+
+Una operación económica real debe tener un único movimiento contable. Puede tener una ficha especializada enlazada por el ID de ese movimiento, pero esa ficha no vuelve a contabilizar el dinero.
+
+Ejemplos:
+- Un tanqueo crea un gasto en el libro y una ficha de combustible vinculada.
+- Un mantenimiento crea un gasto en el libro y un registro de servicio vinculado.
+- Un pago de compromiso crea un gasto normal y queda enlazado al vencimiento.
+- Una compra de Uber Pass crea un débito en la billetera de plataforma y una referencia de costo de jornada; no dos débitos.
+- Una liquidación de Uber hacia Nequi es una transferencia entre cuentas, no un nuevo ingreso.
+
+2.3. Los ingresos y gastos solo existen cuando ocurren
+
+Una meta, presupuesto, reserva, cuota futura, alerta, factura prevista o costo estimado no es un movimiento ejecutado. Programar una obligación no registra un gasto. Crear una meta no crea ahorro. Una estimación de mantenimiento no es un pago. Solo se contabiliza cuando la operación real se confirma.
+
+2.4. Las transferencias no son ingresos ni gastos
+
+Mover dinero propio de Nequi a efectivo, de Uber a Nequi o entre cuentas propias cambia la ubicación del activo, pero no genera producción ni gasto por sí mismo.
+
+2.5. Las deudas son pasivos, no cuentas de efectivo negativas
+
+Un crédito o deuda se registra en obligaciones. El desembolso de un préstamo no es ingreso. El capital pagado reduce el pasivo; intereses y cargos sí son gastos. Una compra con tarjeta genera gasto y obligación; pagar después la tarjeta no debe volver a registrar ese gasto.
+
+2.6. No se inventan movimientos para cuadrar
+
+Una diferencia de conciliación se muestra como diferencia. No se convierte automáticamente en ingreso, gasto o ajuste para forzar que el libro coincida con el saldo observado. Cualquier ajuste admitido debe ser explícito, motivado y auditable.
+
+2.7. Datos históricos no confirmados no se convierten en transacciones
+
+Un antecedente como “se cambió una pieza”, sin fecha o importe verificables, puede servir como referencia operativa, pero no debe crear un gasto histórico ficticio.
+
+2.8. Idempotencia y reversibilidad controlada
+
+Las operaciones monetarias usan claves únicas de operación. Si se repite una solicitud con la misma clave y los mismos datos, se devuelve el resultado previo sin duplicar el movimiento. La misma clave con datos diferentes debe rechazarse. Las anulaciones conservan el movimiento original y registran fecha y motivo; no borran el historial.
+
+2.9. Precisión monetaria
+
+Los importes se manejan en COP con representación entera en centavos (Long), evitando cálculos monetarios basados en coma flotante. La interfaz solo presenta los importes formateados.
+
+======================================================================
+3. ARQUITECTURA CONCEPTUAL: DÓNDE ESTÁ EL DINERO
+======================================================================
+
+La jerarquía diseñada es:
+
+INSTITUCIÓN / CUSTODIO
+    └── PRODUCTO FINANCIERO
+          └── COMPONENTE REAL DE SALDO (CUENTA HOJA)
+                └── ASIGNACIONES VIRTUALES / FONDOS
+
+Ejemplos:
+- Nu → Cuenta de ahorros → Saldo principal.
+- Nu → Cuenta de ahorros → Cajita real, si Nu la muestra como saldo separado.
+- Nequi → Depósito/billetera → Saldo principal.
+- Caja física → Efectivo → Billetera.
+- Caja física → Efectivo → Monedas sueltas.
+- Caja física → Efectivo → Efectivo guardado en casa.
+- Uber → Billetera de plataforma → Saldo pendiente de liquidación.
+
+3.1. Institución
+
+Es el banco, fintech, cooperativa, plataforma, persona, empresa o custodio. Agrupa productos, pero no tiene saldo contable propio.
+
+Tipos contemplados: banco, fintech, cooperativa, entidad pública, plataforma, caja física, persona, empresa y otra.
+
+3.2. Producto
+
+Es el servicio o instrumento que ofrece la institución: cuenta de ahorros, depósito de bajo monto, depósito electrónico, cuenta corriente, CDT, tarjeta de crédito, crédito de consumo, crédito rotativo, efectivo, billetera de plataforma u otro.
+
+El producto tampoco crea dinero ni almacena un segundo saldo agregado.
+
+3.3. Componente real / cuenta hoja
+
+Es el lugar concreto donde existe el saldo. La entidad Cuenta conserva el saldo inicial y los movimientos que determinan el saldo vigente. Si un proveedor muestra saldo principal y cajita como valores separados, se crean componentes separados. Si solo ofrece un total confiable, se registra una sola cuenta hoja.
+
+Cada peso debe pertenecer a una sola cuenta hoja. No se debe registrar el saldo de una cajita y además repetir ese mismo saldo dentro de un total agregado como si fuera otra cuenta.
+
+3.4. Fondos virtuales
+
+Son separaciones lógicas internas de la app. No son cuentas bancarias ni activos nuevos. Permiten decir: “de los $300.000 que tengo en Nequi, $120.000 son para mantenimiento y $180.000 siguen libres”.
+
+3.5. Uso base de una cuenta
+
+El saldo no asignado de cada cuenta puede clasificarse por su finalidad:
+- DISPONIBLE: dinero libre para gastos generales.
+- AHORRO: ahorro no asignado a una meta específica.
+- OPERATIVO: dinero destinado al trabajo, operación o caja diaria.
+- RESERVA: dinero protegido para una finalidad o compromiso.
+- PLATAFORMA: dinero custodiado por una plataforma y pendiente de liquidación.
+- RESTRINGIDO: dinero bloqueado o condicionado, como un CDT no vencido.
+
+La clasificación no debe inferirse solamente del nombre de la cuenta. La persona la elige al configurar el componente.
+
+======================================================================
+4. MÓDULO DE INICIO / CENTRO DE CONTROL
+======================================================================
+
+PROPÓSITO:
+Ser el tablero principal de la situación financiera. No es un segundo libro contable. Debe leer los saldos y submayores existentes y presentar un resumen que permita entender la posición real sin duplicar cifras.
+
+Funciones:
+- Mostrar activos monetarios registrados.
+- Mostrar pasivos/deudas por separado.
+- Presentar el patrimonio neto solo cuando se resten pasivos de activos.
+- Mostrar dinero disponible, dinero reservado y ahorro por metas.
+- Mostrar compromisos vencidos, de hoy y próximos.
+- Mostrar accesos a módulos y movimientos relevantes.
+- Desglosar entidades, productos y componentes.
+- Ordenar grupos y detalles por importe, de mayor a menor, cuando corresponda.
+- Permitir desplegar y plegar grupos para consultar el detalle sin saturar la pantalla.
+
+La candidata QA5.15 define tres categorías visibles principales:
+1. DINERO DISPONIBLE: saldo libre para gasto general, sin consumir asignaciones.
+2. DINERO RESERVADO: fondos operativos, reservas y saldos libres clasificados como no disponibles para gasto general.
+3. AHORRO POR METAS: asignaciones de fondos de categoría AHORRO a objetivos concretos.
+
+No se presentan “apartado” y “congelado” como categorías independientes. El total de estas categorías debe reconciliar con los saldos patrimoniales incluidos en el resumen.
+
+El tablero no debe sumar dos veces:
+- una cuenta y el producto que la agrupa;
+- una cajita real y una asignación virtual por el mismo importe;
+- el saldo de Uber y su ficha de liquidación;
+- una reserva y la cuenta donde físicamente está guardada.
+
+La cifra total debe denominarse “Total en cuentas/productos” o “Activos monetarios registrados” mientras no se resten pasivos. “Patrimonio neto” significa activos menos pasivos, no la suma bruta de cuentas.
+
+======================================================================
+5. MÓDULO CUENTAS, INSTITUCIONES Y PRODUCTOS
+======================================================================
+
+PROPÓSITO:
+Registrar dónde se encuentra el dinero, identificar quién lo custodia y clasificar cada saldo real.
+
+Funciones:
+- Crear instituciones/custodios.
+- Crear productos bajo una institución.
+- Crear componentes reales de saldo dentro de un producto.
+- Vincular cuentas antiguas a productos sin alterar sus saldos, fechas o movimientos históricos.
+- Clasificar cada cuenta hoja por uso base.
+- Consultar saldos por cuenta, producto e institución.
+- Mostrar entidades ordenadas por posición consolidada y productos por saldo.
+- Diferenciar activos de pasivos: créditos y tarjetas no pueden aparecer como componentes positivos de activos.
+- Permitir cuentas antiguas sin clasificación hasta que el usuario las revise; no inferir una institución automáticamente.
+
+Reglas:
+- Crear institución no crea dinero.
+- Crear producto no crea dinero.
+- Crear componente de saldo sí crea una cuenta hoja con el saldo inicial confirmado por el usuario.
+- Una cuenta hoja pertenece a un solo producto.
+- Los productos y entidades son agrupadores; solo la cuenta hoja tiene saldo contable.
+- Los productos de pasivo se llevan en obligaciones, no como activos.
+
+Ejemplos de tipos de componentes:
+SALDO_PRINCIPAL, BOLSILLO_REAL, CAJITA_REAL, EFECTIVO_BILLETERA, EFECTIVO_MONEDAS, EFECTIVO_CASA, SALDO_PLATAFORMA, CAPITAL_CDT y OTRO_SALDO.
+
+La configuración avanzada de productos puede incluir tasas, rentabilidad, GMF, topes, vencimientos, cupos, cortes o condiciones contractuales. Estos datos son informativos y no deben reemplazar automáticamente la información personal confirmada del contrato.
+
+======================================================================
+6. MÓDULO MOVIMIENTOS / LIBRO CONTABLE
+======================================================================
+
+PROPÓSITO:
+Ser el registro central y auditable de todas las operaciones monetarias ejecutadas.
+
+Tipos funcionales:
+- INGRESO.
+- GASTO.
+- TRANSFERENCIA entre cuentas propias.
+- Ajustes explícitos, cuando la regla de conciliación los permita y el usuario los confirme.
+- Movimientos vinculados a obligaciones, fondos, Trabajo y vehículos.
+
+Cada movimiento debe conservar, según corresponda:
+- fecha y hora;
+- importe;
+- cuenta de origen o destino;
+- tipo;
+- categoría;
+- concepto;
+- notas/motivo;
+- origen o módulo que lo generó;
+- referencia a jornada, compromiso, vehículo, obligación o fondo;
+- clave de idempotencia;
+- estado vigente/anulado;
+- fecha y motivo de anulación.
+
+El motor contable es la puerta de entrada para operaciones monetarias. Los DAO persisten datos, pero no deciden por su cuenta las reglas contables.
+
+Reglas operativas:
+- Ingreso aumenta el saldo de la cuenta receptora.
+- Gasto reduce el saldo de la cuenta pagadora.
+- Transferencia reduce una cuenta y aumenta otra en una única operación lógica.
+- Transferencia no entra en el cálculo de ingreso operativo ni gasto operativo.
+- Anulación lógica conserva el registro original y excluye sus efectos de los saldos vigentes.
+- La conciliación calcula diferencias y guarda snapshots; no modifica automáticamente el libro.
+- Los movimientos posteriores a una fecha de corte no deben afectar el saldo calculado para ese corte.
+
+======================================================================
+7. MÓDULO EFECTIVO Y CAJA FÍSICA
+======================================================================
+
+PROPÓSITO:
+Controlar el dinero físico por ubicación, no mezclarlo con saldos digitales y permitir contar billetes/monedas para compararlos con el libro.
+
+La caja física es un producto/custodio separado de Nequi, Nu y otras billeteras digitales.
+
+Ubicaciones posibles:
+- Billetera física principal.
+- Monedas sueltas.
+- Caja o dinero guardado en casa.
+- Otra ubicación configurable.
+
+Funciones:
+- Registrar saldo inicial por ubicación.
+- Registrar ingresos y gastos pagados en efectivo.
+- Transferir efectivo de una ubicación a otra.
+- Conciliar cada ubicación mediante conteo.
+- Introducir cantidades por denominación y calcular el total automáticamente.
+- Consultar efectivo total y desglose por ubicación.
+
+El conteo por denominación es una observación, no un ingreso. Si el conteo arroja una diferencia, se conserva como diferencia hasta que se investigue o se registre un ajuste explícito permitido.
+
+Mover dinero de billetera a caja de la casa es una transferencia entre cuentas hoja de efectivo. No es ingreso ni gasto.
+
+El conteo físico no crea una cuenta adicional: es una lectura del saldo observado de la ubicación seleccionada.
+
+======================================================================
+8. MÓDULO FONDOS, BOLSILLOS, RESERVAS Y METAS
+======================================================================
+
+PROPÓSITO:
+Separar mental y operativamente el dinero existente según su destino, sin inventar dinero ni crear saldos duplicados.
+
+Categorías de fondos:
+- AHORRO.
+- OPERATIVO.
+- RESERVA.
+
+Ejemplos funcionales:
+- Sencillo: cambio y gastos pequeños de trabajo.
+- Operación Uber: caja destinada a la jornada.
+- Gasolina de operación.
+- Ahorro general.
+- Fondo de emergencia.
+- Mantenimiento NKD.
+- SOAT y tecnomecánica.
+- Obligaciones próximas.
+
+Funciones del motor de fondos:
+- Crear fondo con categoría y meta opcional.
+- Consultar asignaciones por cuenta.
+- Consultar saldo no asignado.
+- Asignar parte del saldo libre a un fondo.
+- Liberar dinero de un fondo a saldo libre.
+- Reasignar entre fondos.
+- Gastar desde un fondo.
+- Trasladar una asignación entre cuentas cuando el dinero reservado se mueve físicamente.
+- Anular operaciones de fondos mediante registros inversos, conservando historial.
+
+La meta monetaria es informativa. Crear una meta o un fondo no asigna dinero automáticamente. Para reservar dinero hay que ejecutar una asignación explícita.
+
+Reglas:
+- Las asignaciones no son ingresos, gastos ni transferencias.
+- La suma asignada de una cuenta nunca puede superar su saldo contable real.
+- Una asignación nueva solo puede tomar saldo no asignado.
+- Una liberación no puede superar el saldo disponible del fondo.
+- Un gasto ordinario no puede consumir saldo protegido por fondos.
+- Un gasto vinculado a un fondo reduce el saldo de la cuenta y consume el fondo en la misma transacción.
+- Si se paga desde otra cuenta, primero debe moverse el dinero y la asignación correspondiente.
+- Las cuentas PLATAFORMA y RESTRINGIDO no admiten asignaciones en el flujo definido.
+- Las asignaciones se calculan desde un submayor append-only; no se guarda un saldo paralelo editable.
+
+La app debe impedir que el usuario crea tener dinero libre cuando en realidad ese dinero ya está reservado para mantenimiento, obligaciones o metas.
+
+======================================================================
+9. MÓDULO DE OBLIGACIONES Y DEUDAS
+======================================================================
+
+PROPÓSITO:
+Administrar lo que se debe sin confundirlo con el dinero disponible ni con gastos ya ejecutados.
+
+Tipos:
+- Préstamos personales.
+- Deudas personales.
+- Tarjetas de crédito.
+- Compras a crédito.
+- Créditos de consumo o rotativos.
+- Otras obligaciones.
+
+Cada obligación puede incluir:
+- nombre y tipo;
+- acreedor (institución, persona o empresa);
+- capital original;
+- saldo pendiente actual y fecha de referencia;
+- tasa y método de interés, si se conocen;
+- cuota o pago mínimo;
+- periodicidad;
+- próxima fecha;
+- calendario de cuotas;
+- corte y vencimiento para tarjetas;
+- cupo, utilizado y disponible;
+- estado: al día, próximo, en mora, pausado o cancelado;
+- historial de pagos, notas y comprobantes.
+
+Tratamiento contable:
+- Desembolso de préstamo: aumenta la cuenta receptora y aumenta el pasivo; no es ingreso.
+- Compra con tarjeta: registra gasto y aumenta la obligación; no reduce una cuenta bancaria en ese momento.
+- Pago de tarjeta: reduce dinero y pasivo; no vuelve a registrar como gasto las compras ya contabilizadas.
+- Pago de préstamo: separa capital, intereses y cargos. Capital reduce pasivo; intereses/cargos son gasto. La salida de dinero se registra una sola vez.
+- Deuda personal: el acreedor puede ser una persona sin necesidad de crear una cuenta bancaria ficticia para ella.
+- Las diferencias de saldo inicial se deben registrar con fecha de referencia y explicación, no inventando movimientos anteriores.
+
+La reorganización de deudas busca mostrar activos primero y pasivos después, agrupados por tipo y ordenados por importe. La posición neta de una entidad puede calcularse como activos vinculados menos obligaciones vinculadas.
+
+======================================================================
+10. MÓDULO TRABAJO / UBER: PROPÓSITO Y MODELO
+======================================================================
+
+PROPÓSITO:
+Registrar el resultado económico de cada jornada laboral sin obligar al usuario a introducir viaje por viaje ni cada cobro individual. La app debe consolidar la producción y compararla con el dinero efectivamente localizado en los distintos canales.
+
+La app NO se conecta para detectar viajes, no lee automáticamente la actividad de Uber y no compra Uber Pass. El usuario confirma y registra las operaciones reales que ya ocurrieron en Uber.
+
+El módulo distingue cuatro conceptos que nunca deben confundirse:
+
+A. PRODUCCIÓN BRUTA:
+El total que Uber reporta para la jornada, antes de descontar costos como Pass.
+
+B. PRODUCCIÓN NETA:
+Producción bruta menos costos de plataforma realmente asociados a esa jornada. Es una métrica operativa, no necesariamente dinero recibido en una cuenta propia.
+
+C. DINERO LOCALIZADO:
+Importes que pueden identificarse en efectivo, Nequi u otra cuenta real, o como saldo acreditado en la billetera de Uber.
+
+D. DINERO PENDIENTE DE LOCALIZAR:
+La parte de la producción que no puede explicarse con los importes conocidos por canal. Se muestra pendiente; no se inventa el canal.
+
+La app permite una distribución agregada por canal. No exige registrar cada viaje ni cada pago de pasajero. Cuando Uber ofrece el desglose, se introduce el total por canal/jornada. Cuando no se conoce, se deja incompleto y el sistema conserva la diferencia pendiente.
+
+======================================================================
+11. MÓDULO TRABAJO / UBER: CICLO REAL DE UNA JORNADA
+======================================================================
+
+11.1. Antes de empezar
+
+- Se debe haber configurado la billetera de plataforma y declarado su saldo inicial observado.
+- La app no debe crear silenciosamente una billetera Uber con saldo cero si todavía no existe configuración.
+- Se inicia una jornada mediante una acción explícita.
+- La jornada queda en estado ABIERTA.
+- No se permite abrir otra jornada simultánea mientras exista una abierta.
+- Se registra hora de inicio.
+- La jornada puede iniciarse aunque no haya un Uber Pass activo.
+
+11.2. Durante la jornada
+
+El usuario no registra cada viaje. Registra operaciones reales que afecten sus cuentas.
+
+Gastos:
+- Si compra algo con Nequi, registra un gasto desde Nequi.
+- Si paga algo en efectivo, registra el gasto desde la cuenta de efectivo que lo pagó.
+- Si un costo se descuenta directamente de Uber, se registra en la billetera de plataforma y no se vuelve a registrar como salida de Nequi/efectivo.
+- Los gastos registrados quedan vinculados a la jornada activa.
+- La pantalla presenta el número de gastos, concepto e importe acumulado.
+- El formulario de cierre vuelve a mostrar esos gastos para revisión.
+- Los reintentos no deben duplicar el movimiento.
+
+Ingresos adicionales:
+- Propinas u otros ingresos extra son opcionales.
+- Si se registran, se contabilizan como ingreso real en la cuenta receptora y quedan vinculados a la jornada.
+- El cierre los conserva y no los vuelve a contabilizar.
+
+Uber Pass:
+- Se registra cuando la compra realmente se realizó y Uber confirmó el cobro.
+- Se guarda modalidad, importe efectivamente cobrado y hora real/aproximada de compra.
+- Modalidades iniciales contempladas: 24 y 72 horas, con duración y precio configurables.
+- La compra crea un único débito en la billetera Uber.
+- La billetera de plataforma admite saldo firmado; puede quedar negativa si el cargo real supera el saldo previo.
+- El Pass tiene vigencia independiente de la jornada. Uno de 72 horas puede cubrir más de una jornada.
+- No se permite registrar una compra que se solape con un Pass vigente.
+- Un Pass comprado antes de la jornada actual puede cubrirla temporalmente, pero no se vuelve a cobrar ni se reasigna como gasto de la jornada nueva.
+- Si el Pass se compra dentro de la jornada, queda enlazado a esa jornada y su costo se incorpora a la lectura de costos de esa jornada. El cierre no vuelve a debitarlo.
+
+11.3. Preparar el cierre
+
+Al finalizar, el usuario selecciona “Finalizar jornada y conciliar”. El cierre:
+- registra hora final;
+- calcula duración/minutos;
+- admite cruce de medianoche si la hora final corresponde al día siguiente;
+- solicita producción bruta reportada por Uber;
+- presenta los gastos reales ya registrados;
+- reconoce los Pass que corresponden temporalmente;
+- permite capturar saldos observados de las cuentas utilizadas;
+- compara esos saldos con los saldos contables del libro a la hora de corte.
+
+11.4. Datos que se introducen en el cierre
+
+Según el flujo y las cuentas activas que se quieran conciliar:
+- producción bruta de Uber;
+- saldo observado de Billetera Uber;
+- saldo observado de efectivo físico;
+- saldo observado de Nequi;
+- saldo observado de otras cuentas reales utilizadas;
+- desglose de producción por canal, si se conoce;
+- información adicional disponible del reporte de Uber.
+
+No se debe forzar una distribución si el usuario no conoce cuánto recibió por cada canal. La app puede conservar la producción bruta y dejar pendiente el desglose.
+
+11.5. Cómo se calcula el dinero localizado
+
+Para cada cuenta/canal conciliado:
+DIFERENCIA = SALDO OBSERVADO - SALDO CALCULADO EN LIBRO A LA HORA DE CORTE.
+
+El saldo calculado ya incorpora:
+- saldo de apertura;
+- ingresos que ya fueron registrados;
+- gastos reales ya registrados;
+- transferencias ya registradas;
+- débitos/créditos de plataforma ya registrados;
+- anulaciones vigentes excluidas según su fecha/estado.
+
+Los gastos registrados durante la jornada ya están dentro del saldo del libro. Por tanto, NO se vuelven a sumar como un canal de ingreso ni se restan por segunda vez en la distribución.
+
+Las diferencias positivas pueden representar producción recibida que todavía no había sido reconocida en el libro, siempre que el usuario haya registrado previamente otros ingresos ajenos a Uber que también hayan entrado en esas cuentas. La app advierte este riesgo: si hay ingresos externos no registrados, podrían atribuirse erróneamente a la jornada.
+
+Las diferencias negativas son discrepancias/faltantes. No se convierten automáticamente en gastos ni ajustes.
+
+11.6. Reconocimiento de diferencias positivas
+
+En el flujo de conciliación laboral definido en QA5.11:
+- Los incrementos positivos confirmados pueden convertirse en ingresos reales de producción.
+- Se vinculan al canal y a la jornada correspondiente.
+- El sistema evita duplicar movimientos con idempotencia.
+- Los faltantes negativos permanecen pendientes de explicación.
+- El efectivo admite tipos de ajuste positivo o negativo con motivo obligatorio en el flujo específico de ajustes de efectivo; no debe usarse un ajuste sin explicación para “cuadrar”.
+
+La diferencia positiva solo puede reconocerse una vez. Si ya se había registrado un ingreso extra o un canal durante la jornada, ese movimiento ya forma parte del saldo calculado y no debe reconocerse otra vez.
+
+11.7. Distribución frente a producción bruta
+
+La app compara:
+DINERO LOCALIZADO = suma de importes de producción identificados por canal.
+PENDIENTE = PRODUCCIÓN BRUTA - DINERO LOCALIZADO, cuando el resultado es positivo.
+EXCEDENTE = DINERO LOCALIZADO - PRODUCCIÓN BRUTA, cuando el resultado es positivo.
+
+Si la distribución es incompleta:
+- lo conocido se conserva;
+- lo desconocido queda pendiente;
+- no se inventa un ingreso para completar el total.
+
+Ejemplo documentado en QA5.8:
+- Producción bruta reportada: $130.000.
+- Efectivo localizado: $60.000.
+- Nequi: saldo de apertura $20.000; gasto real $200; saldo contable posterior $19.800; saldo observado final $50.000. Incremento localizado: $30.200.
+- Billetera Uber: sin variación localizada.
+- Total localizado: $90.200.
+- Producción pendiente de localizar: $39.800.
+
+El gasto de $200 ya está incluido en el saldo contable de Nequi y no se suma otra vez. Los $39.800 permanecen pendientes; no generan un ingreso ficticio ni una asignación automática.
+
+11.8. Snapshot de conciliación
+
+La conciliación se guarda como fotografía histórica. Por cuenta/canal conserva:
+- saldo calculado;
+- saldo observado;
+- diferencia;
+- fecha/hora de corte;
+- estado;
+- notas o explicación.
+
+El snapshot no crea por sí solo ingresos, gastos ni transferencias, salvo que el flujo específico de reconocimiento de incrementos positivos confirme y registre los ingresos correspondientes. La fotografía de saldo no debe confundirse con un movimiento.
+
+11.9. Cerrar y consultar después
+
+Una vez cerrado:
+- se conserva la jornada;
+- se conserva producción bruta y neta;
+- se conserva dinero localizado, pendiente y excedente;
+- se conserva el detalle de canales;
+- se conservan los costos de plataforma y gastos enlazados;
+- se conserva el snapshot de conciliación por cuenta;
+- el historial permite consultar jornadas anteriores.
+Los reintentos de cierre no duplican ingresos ni gastos.
+
+======================================================================
+12. EJEMPLO OPERATIVO COMPLETO DE CIERRE DE JORNADA
+======================================================================
+
+Supongamos una jornada con:
+- saldo inicial Nequi: $20.000;
+- gasto real pagado desde Nequi durante la jornada: $200;
+- saldo contable Nequi después del gasto: $19.800;
+- saldo observado Nequi al cierre: $50.000;
+- efectivo contable al inicio: $0;
+- efectivo observado al cierre: $60.000;
+- billetera Uber sin variación;
+- producción bruta informada por Uber: $130.000.
+
+Paso 1: el gasto de $200 se registra en el momento de pagarlo desde Nequi. El libro baja Nequi de $20.000 a $19.800.
+
+Paso 2: al cierre se compara Nequi observado ($50.000) con Nequi calculado ($19.800). Diferencia positiva: $30.200.
+
+Paso 3: efectivo observado ($60.000) frente a efectivo calculado ($0). Diferencia positiva: $60.000.
+
+Paso 4: total localizado = $30.200 + $60.000 = $90.200.
+
+Paso 5: producción pendiente = $130.000 - $90.200 = $39.800.
+
+Resultado:
+- Producción bruta: $130.000.
+- Dinero localizado: $90.200.
+- Pendiente de localizar: $39.800.
+- No se crea ingreso por $130.000 además de los importes reconocidos por canal.
+- No se vuelve a descontar el gasto de $200.
+- No se inventa un canal para los $39.800.
+- La diferencia pendiente queda disponible para revisión.
+
+Este ejemplo expresa la regla fundamental del módulo: la producción bruta es un dato de rendimiento laboral; los canales son la localización del dinero. No se suman ambos como si fueran dos ingresos diferentes.
+
+======================================================================
+13. BILLETERA UBER Y LIQUIDACIONES
+======================================================================
+
+Uber se trata como una plataforma/custodio, no como una cuenta bancaria propia disponible de inmediato.
+
+La billetera Uber:
+- mantiene un submayor separado;
+- puede tener saldo positivo o negativo;
+- recibe créditos conocidos de Uber;
+- registra cargos de Pass y otros costos efectivamente cobrados;
+- no se confunde con Nequi ni efectivo.
+
+Liquidación:
+- se conserva periodo, importe esperado, cuenta destino, fecha prevista y estado;
+- al recibir dinero, se confirma el importe realmente recibido;
+- se registra transferencia desde la billetera Uber a Nequi u otra cuenta real;
+- la transferencia no reconoce un segundo ingreso;
+- si hay comisión de retiro, solo se registra cuando Uber efectivamente la cobró;
+- si el importe recibido difiere del esperado, se concilia la diferencia, sin ajuste automático.
+
+La previsión de una liquidación no incrementa el saldo de plataforma ni el saldo bancario. La ficha de liquidación es seguimiento, no una segunda representación del dinero.
+
+======================================================================
+14. MÓDULO VEHÍCULOS, COMBUSTIBLE Y MANTENIMIENTO
+======================================================================
+
+PROPÓSITO:
+Controlar los costos reales de los vehículos, especialmente los que se usan para trabajar, y relacionarlos con el libro contable sin duplicar gastos.
+
+Cada vehículo puede tener:
+- nombre identificador;
+- tipo;
+- marca y modelo;
+- cilindraje;
+- placa;
+- combustible;
+- capacidad de tanque;
+- odómetro actual;
+- historial de combustible;
+- historial de mantenimiento;
+- reglas/intervalos de mantenimiento.
+
+La candidata precarga como referencia inicial la AKT NKD 125. La referencia de odómetro y los antecedentes históricos deben verificarse en el vehículo antes de guardarse como datos actuales. Los antecedentes sin fecha e importe comprobables no generan movimientos contables.
+
+14.1. Tanqueos
+
+El dato económico indispensable es el importe pagado en COP.
+Datos opcionales:
+- litros o galones;
+- precio unitario;
+- kilometraje;
+- marca de tanque lleno.
+
+El sistema normaliza litros/galones a una unidad interna. Puede mostrar gasto de combustible de hoy, últimos siete días, mes y promedio diario del mes.
+
+El rendimiento km/L solo se calcula con segmentos válidos de tanque lleno a tanque lleno, que tengan odómetro y volumen medido en todas las cargas necesarias. Si faltan datos, no presenta un rendimiento inventado.
+
+14.2. Mantenimiento
+
+Conceptos contemplados:
+- aceite;
+- filtro de aire;
+- pastillas;
+- bandas;
+- kit de arrastre;
+- llantas;
+- batería;
+- sistema eléctrico;
+- regulador;
+- revisión general;
+- reparación;
+- otros.
+
+El catálogo admite intervalos por kilometraje o tiempo, avisos previos, referencia del último servicio y costos aproximados. El costo aproximado es informativo y no se contabiliza como gasto.
+
+14.3. Integración contable
+
+Un tanqueo pagado crea un movimiento normal GASTO desde la cuenta seleccionada, con origen VEHICULO. En la misma transacción se crea el registro de combustible enlazado al movimiento y a la cuenta de origen.
+
+Un mantenimiento pagado sigue la misma regla: un único gasto real y una ficha especializada enlazada.
+
+Actualizar el odómetro no crea un movimiento monetario. Cargar un antecedente histórico sin importe/fecha verificables tampoco crea un gasto.
+
+La idempotencia evita duplicar el gasto o el registro de vehículo ante reintentos.
+
+======================================================================
+15. MÓDULO GASTOS FIJOS Y COMPROMISOS RECURRENTES
+======================================================================
+
+PROPÓSITO:
+Anticipar vencimientos y llevar historial de obligaciones periódicas sin registrar como gasto algo que todavía no se ha pagado.
+
+Funciones:
+- Crear compromiso por concepto.
+- Definir importe esperado.
+- Definir primer vencimiento.
+- Elegir frecuencia diaria, semanal, quincenal, mensual, anual o personalizada.
+- Conservar anclas de día/mes para recurrencias de fin de mes y 29 de febrero.
+- Asociar categoría opcional.
+- Crear vencimientos por periodo.
+- Consultar calendario e historial.
+- Pausar y reanudar programación.
+- Registrar pagos completos o parciales cuando se habiliten.
+- Anular lógicamente pagos conservando historial.
+
+Regla crítica:
+Programar un compromiso no crea movimiento, no modifica saldos y no registra gasto.
+
+Al pagar:
+- se selecciona una cuenta/producto real;
+- se crea un único gasto normal;
+- el movimiento queda enlazado al vencimiento en la misma transacción;
+- los abonos parciales se suman desde movimientos vigentes;
+- los pagos anulados dejan de contar en el total abonado, pero el vínculo histórico se conserva.
+
+Inicio resume:
+- vencidos;
+- vencimientos de hoy;
+- próximos siete días;
+- hasta cuatro elementos siguientes.
+El calendario del módulo permite consultar un horizonte más amplio.
+
+Pausar/reanudar conserva los vencimientos históricos y detiene o ajusta los futuros según la programación.
+
+======================================================================
+16. ACCIONES GLOBALES Y FORMULARIOS
+======================================================================
+
+La app incorpora una acción flotante global accesible desde las distintas pantallas, para evitar obligar al usuario a navegar hasta una sección específica antes de registrar una operación.
+
+Acciones principales:
+- Gasto.
+- Ingreso.
+- Transferencia.
+- Pagar deuda.
+- Acciones del grupo Vehículo: nuevo vehículo, registrar tanqueo, registrar mantenimiento y actualizar kilometraje.
+
+Los movimientos creados durante una jornada activa se vinculan automáticamente a esa jornada cuando corresponde. La acción global no debe saltarse el motor contable ni crear registros paralelos.
+
+Los formularios deben adaptarse al tipo de operación y solicitar solo los datos necesarios. Las operaciones vinculadas a fondos, deudas, compromisos, Trabajo o vehículos deben ejecutar la escritura contable y la ficha especializada de forma atómica.
+
+======================================================================
+17. DISEÑO DE INTERFAZ Y EXPERIENCIA
+======================================================================
+
+La dirección visual aprobada en los informes QA5.8/QA5.9 es “Terminal estratégica / consola CRT”.
+
+Características:
+- encabezado CONTROL FINANCIERO;
+- identificación técnica SYS/FIN;
+- superficies oscuras y tarjetas enmarcadas;
+- geometría rectangular y jerarquía clara;
+- acentos de color semántico;
+- tipografía técnica en encabezados y etiquetas, sin sacrificar legibilidad de formularios;
+- secciones desplegables para historiales y grupos extensos.
+
+Temas definidos:
+- Verde CRT.
+- Azul terminal.
+- Rojo táctico.
+- Negro monocromo.
+
+El tema cambia la apariencia, no los datos financieros. La preferencia visual se conserva localmente y no escribe en el libro contable.
+
+Convenciones de color:
+- positivo en verde;
+- negativo/diferencia en rojo;
+- avisos en ámbar;
+- colores de tema no deben alterar el significado contable.
+
+La interfaz de Inicio y Cuentas debe priorizar jerarquía y legibilidad, mostrar activos y pasivos por separado y permitir expandir/contraer los detalles.
+
+======================================================================
+18. RESPALDOS, SEGURIDAD Y PROTECCIÓN DE DATOS
+======================================================================
+
+La arquitectura utiliza Room y SQLCipher para persistencia local cifrada. La variante QA está separada de producción.
+
+Identidades documentadas:
+- QA: com.world777.controlfinanciero.qa
+- Namespace: com.world777.roomtest
+- Producción protegida: com.world777.ciphertest
+
+La reconstrucción del ZIP declara que no modifica ni contiene una actualización de producción.
+
+El sistema de respaldo portable documentado contempla:
+- checkpoint WAL;
+- cierre controlado de Room y copia de base;
+- validación de integridad, versión, identidad y claves foráneas;
+- cifrado exterior AES-256-GCM;
+- derivación de clave PBKDF2-HMAC-SHA256;
+- procesamiento por bloques;
+- selección de destino mediante Android Storage Access Framework;
+- relectura del archivo exportado y comparación de longitud/hash;
+- validación del archivo descifrado y apertura SQLCipher.
+
+LÍMITE IMPORTANTE:
+Los documentos de respaldo revisados indican que ciertas etapas de exportación fueron implementadas en fuente y probadas de forma aislada, pero la restauración portable completa y las pruebas reales Android/SQLCipher no se deben dar por certificadas sin comprobar el código final y ejecutarlo en dispositivo. No se debe confiar en un único respaldo sin haber probado su restauración.
+
+La app también incorpora mecanismos de reinicio QA y protección de identidad para evitar confundir bases de prueba con producción. No se debe instalar un paquete QA sobre producción ni limpiar una base activa como método de prueba.
+
+======================================================================
+19. COPILOTO DE IA: FUNCIÓN PREVISTA Y LÍMITES
+======================================================================
+
+PROPÓSITO:
+Un asistente que explique la situación financiera usando datos contables consultados desde los servicios de dominio.
+
+Capacidades previstas:
+- explicar saldos y variaciones entre periodos;
+- resumir ingresos, gastos y flujo neto;
+- identificar categorías que se desvían del presupuesto o del histórico;
+- explicar vencimientos y presión de caja;
+- proponer escenarios de ahorro y priorización de deudas;
+- aprender preferencias solo después de que el usuario confirme correcciones o sugerencias.
+
+Límites:
+- la IA no es autoridad contable;
+- no escribe directamente en Room;
+- no crea, modifica, anula ni transfiere dinero;
+- no ejecuta pagos;
+- las sugerencias se presentan como borradores que el usuario revisa y confirma por los formularios normales;
+- los datos enviados a un proveedor remoto requieren consentimiento y configuración explícitos;
+- la IA debe poder desactivarse sin perder la contabilidad;
+- las respuestas numéricas deben identificar periodo, cuentas y resultados del motor;
+- si faltan datos, debe decirlo.
+
+La fuente de verdad son los servicios deterministas y el MotorContable. La IA interpreta y explica, nunca reemplaza el libro.
+
+======================================================================
+20. REGLAS TRANSVERSALES DE FUNCIONAMIENTO
+======================================================================
+
+20.1. No duplicación
+Toda ficha especializada debe apuntar al movimiento contable que la originó. Nunca sumar ambas cosas como dinero independiente.
+
+20.2. Operaciones atómicas
+Cuando una acción requiere movimiento y ficha, ambas deben confirmarse juntas. Si una falla, la operación completa debe revertirse.
+
+20.3. Idempotencia
+Reintentar una acción no debe duplicar gastos, ingresos, pagos, liquidaciones, compras Pass o cierres.
+
+20.4. Anulación
+La anulación conserva el original y registra motivo/fecha. En movimientos vinculados a fondos, Trabajo o compromisos debe revertir coordinadamente todos los efectos asociados.
+
+20.5. Conciliación histórica
+Cada conciliación guarda el saldo del libro y el saldo observado a una fecha de corte. Movimientos posteriores no deben alterar esa fotografía.
+
+20.6. Diferencias negativas
+No se convierten automáticamente en gasto. Requieren investigación.
+
+20.7. Diferencias positivas
+Solo se reconocen como ingreso cuando el usuario confirma que son dinero nuevo real y que no se habían registrado antes. En el cierre laboral, se vinculan al canal/jornada.
+
+20.8. Presupuestos y previsiones
+No cambian saldos reales. Se presentan como planificación, nunca como dinero existente.
+
+20.9. Categorías y clasificaciones
+Clasificar un movimiento o cuenta no cambia su importe. Cambia la lectura y agrupación, no el saldo.
+
+20.10. Datos de terceros/plataformas
+La app no debe fingir integración automática si el usuario debe introducir la información manualmente. En particular, no detecta viajes ni compras dentro de Uber.
+
+======================================================================
+21. QUÉ ESTÁ INCLUIDO EN LA CANDIDATA QA5.15 DEL ZIP
+======================================================================
+
+Según README y los informes QA5.12–QA5.15, la fuente integra:
+- el libro contable y módulos previos;
+- módulo Trabajo/Uber y su flujo de Pass, jornadas, liquidaciones y conciliaciones;
+- jerarquía de instituciones, productos y componentes;
+- fondos y clasificación de liquidez;
+- módulo Vehículos con combustible, mantenimiento y odómetro;
+- módulo de compromisos recurrentes y pagos;
+- Inicio con tres categorías de dinero;
+- acciones globales y armonización de UI;
+- catálogo de mantenimiento editable;
+- persistencia Room declarada v14.
+
+El informe QA5.15 enumera resultados aislados:
+- auditorías estáticas QA5.12 a QA5.15;
+- reglas de compromisos y vehículo;
+- migraciones SQLite aisladas;
+- reglas de liquidez;
+- reglas contables generales;
+- pruebas Pass/Jornada;
+- compilación de interfaz contra contratos Android simulados.
+
+Estos resultados son pruebas parciales de reglas, fuentes o fixtures. No deben sumarse como si fueran una prueba integral de la aplicación real.
+
+======================================================================
+22. ESTADO REAL DE LA VERSIÓN ENTREGADA Y PENDIENTES
+======================================================================
+
+El README de la candidata declara:
+- nombre funcional: Control Financiero · QA5.15 Control integral;
+- candidata: 1.3-qa5.15-control-integral;
+- versionCode: 34;
+- Room declarado: v14;
+- aplicación QA: com.world777.controlfinanciero.qa;
+- producción: com.world777.ciphertest, fuera del alcance.
+
+El mismo README declara expresamente que el entorno de preparación no tenía Gradle ni Android SDK, por lo que:
+- no contiene APK QA5.15 compilado y validado;
+- no se ha certificado KSP/Room/SQLCipher reales;
+- falta generar y revisar esquema Room v14 real;
+- falta migrar una copia cifrada real desde QA5.12;
+- falta verificar identidad, versionCode, versionName, certificado y hash del APK;
+- falta instalar como actualización QA y recorrer los módulos en Android;
+- falta confirmar persistencia y preservación de los datos.
+
+Por tanto, la descripción correcta es:
+“QA5.15 es una candidata integrada en fuente con pruebas estáticas, reglas y fixtures aisladas; todavía no está certificada como APK instalada y operativa en el dispositivo”.
+
+No se debe afirmar que la app está lista para manejar dinero real solo por las pruebas estáticas.
+
+También existe una inconsistencia que debe revisarse:
+- README: versionCode 34 y candidata QA5.15.
+- VERSION.txt: contiene “23” como versión simple y describe una regla de versionado entero.
+Debe aclararse qué archivo gobierna el versionName final y cuál es el versionCode de Android. La compilación no debe distribuirse con identidad/versionado ambiguos.
+
+======================================================================
+23. CRITERIOS DE ACEPTACIÓN FUNCIONAL DE LA APP COMPLETA
+======================================================================
+
+La aplicación puede considerarse funcionalmente aceptada cuando se demuestre en el dispositivo, con una base QA desechable o copia segura, lo siguiente:
+
+A. Libro:
+- registrar ingreso, gasto y transferencia;
+- comprobar saldos;
+- anular y conservar historial;
+- impedir duplicados por reintento;
+- mantener cálculos exactos en COP.
+
+B. Cuentas:
+- crear institución, producto y componente;
+- confirmar que agrupadores no crean saldos;
+- confirmar que cada peso está en una sola cuenta hoja;
+- consultar desglose por entidad y producto.
+
+C. Fondos:
+- asignar, liberar, reasignar, consumir y trasladar;
+- impedir gasto ordinario de dinero reservado;
+- comprobar rollback e idempotencia.
+
+D. Efectivo:
+- contar por denominaciones;
+- comparar observado con calculado;
+- registrar transferencia entre ubicaciones;
+- confirmar que el conteo no crea ingreso.
+
+E. Trabajo:
+- abrir jornada;
+- registrar gastos e ingresos extra;
+- registrar Pass real;
+- comprobar que Pass no se cobra dos veces;
+- cerrar jornada;
+- conciliar efectivo, Nequi, Uber y demás cuentas activas;
+- verificar producción localizada y pendiente;
+- repetir el cierre sin duplicar movimientos;
+- registrar liquidación como transferencia.
+
+F. Deudas:
+- registrar obligación;
+- registrar pago;
+- separar capital/interés/cargos;
+- comprobar que el pago no duplica gasto;
+- comprobar vencimientos y pagos parciales.
+
+G. Vehículos:
+- registrar tanqueo con un único gasto;
+- registrar mantenimiento con un único gasto;
+- actualizar odómetro sin afectar caja;
+- comprobar rendimiento solo con datos válidos.
+
+H. Compromisos:
+- programar sin crear gasto;
+- generar vencimientos;
+- pagar total o parcial;
+- anular pago conservando historial;
+- pausar/reanudar.
+
+I. Inicio:
+- conciliar categorías con activos reales;
+- no duplicar fondos/cajitas/productos;
+- separar pasivos de activos;
+- mostrar patrimonio neto correctamente.
+
+J. Seguridad:
+- migración cifrada;
+- respaldo;
+- restauración probada;
+- identidad QA/producción separada;
+- firma e integridad del APK;
+- prueba de actualización sin pérdida de datos.
+
+======================================================================
+24. RESUMEN FINAL: QUÉ ES Y QUÉ NO ES CONTROL FINANCIERO
+======================================================================
+
+Control Financiero es un sistema personal de contabilidad y administración que reúne el dinero real, las deudas, los fondos, el trabajo, los compromisos y los costos de los vehículos en un libro único, con trazabilidad y conciliación.
+
+Su núcleo es:
+1. registrar correctamente cada operación real;
+2. saber en qué cuenta está cada peso;
+3. separar dinero libre de dinero comprometido;
+4. registrar deudas como pasivos;
+5. consolidar jornadas sin registrar viaje por viaje;
+6. comparar saldos observados contra el libro;
+7. conservar diferencias en vez de inventar movimientos;
+8. vincular gastos especializados al movimiento contable único;
+9. anticipar vencimientos sin contabilizar el futuro;
+10. proteger la integridad y trazabilidad de los datos.
+
+No es:
+- una app que detecta automáticamente viajes Uber;
+- una conexión bancaria automática garantizada;
+- un sistema que inventa ingresos para cuadrar saldos;
+- un presupuesto que se suma al dinero disponible;
+- una app que trata reservas como dinero adicional;
+- un sistema que convierte cuotas futuras en gastos pagados;
+- una IA autorizada para mover dinero;
+- una versión certificada solo porque compila en pruebas simuladas.
+
+La regla que resume toda la filosofía del producto es:
+
+CADA PESO REAL SE REGISTRA UNA SOLA VEZ, EN SU CUENTA REAL; CADA CLASIFICACIÓN, FICHA O RESUMEN DEBE EXPLICAR ESE MISMO DINERO SIN DUPLICARLO. LAS DIFERENCIAS SE INVESTIGAN, NO SE INVENTAN.
+
+FIN DEL DOCUMENTO

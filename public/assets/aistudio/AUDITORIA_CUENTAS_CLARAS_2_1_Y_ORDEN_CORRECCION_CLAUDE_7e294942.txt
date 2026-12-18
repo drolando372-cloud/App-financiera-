@@ -1,0 +1,229 @@
+CUENTAS CLARAS 2.1
+AUDITORÍA INDEPENDIENTE DEL PAQUETE ENTREGADO POR CLAUDE
+Orden de corrección: CC-AUD-021
+Fecha: 16-12-2026
+
+1. ALCANCE Y MATERIAL REVISADO
+
+Se revisó el archivo CuentasClaras2_1_032101.zip entregado en esta conversación.
+Contiene 13 entradas: código Java de MainActivity, interfaz HTML/JavaScript,
+AndroidManifest.xml, build.sh, pruebas Node y el informe técnico de Claude.
+
+IMPORTANTE: el ZIP NO contiene un APK compilado. Tampoco contiene el keystore.
+Por tanto, no se puede verificar aquí la firma que se utilizará para actualizar
+la aplicación instalada ni probar la instalación sobre la versión anterior.
+
+2. RESULTADO DE LAS PRUEBAS QUE SÍ SE EJECUTARON
+
+Se ejecutó tests/test.js con Node: 32 comprobaciones pasaron.
+También pasaron las comprobaciones sintácticas:
+- bash -n build.sh
+- node --check tests/test.js
+
+Las pruebas cubren:
+- formatos numéricos y decimales;
+- interpretación de algunos registros en lenguaje natural;
+- saldo básico por cuenta;
+- caso sencillo de Uber en tránsito y recepción;
+- edición y anulación de un gasto;
+- pago básico de deuda;
+- duración de jornada;
+- migración básica de un registro antiguo de deuda.
+
+Esto acredita que esos casos de lógica pasan en el entorno Node utilizado.
+NO acredita que la aplicación funcione correctamente en Android.
+
+3. RESPUESTA A LAS NUEVE PREGUNTAS TÉCNICAS
+
+1) Tecnología de interfaz:
+   HTML, CSS y JavaScript en un único assets/index.html, sin librerías.
+
+2) ¿Usa Android WebView?
+   Sí. MainActivity.java crea un WebView, activa JavaScript y DOM Storage,
+   carga file:///android_asset/index.html y añade el puente JavaScript Android.
+
+3) ¿Dónde se guardan los datos?
+   En localStorage del WebView, bajo la clave cuentasclaras2. El estado completo
+   se serializa como un único JSON. También se conserva una copia previa bajo
+   cuentasclaras2_prev. La copia de migración v3 y la copia previa a restaurar
+   usan claves adicionales.
+
+4) ¿Por qué borrar datos de Android deja todo en cero?
+   Porque Android elimina el almacenamiento privado de la aplicación, incluido
+   localStorage. La copia _prev vive en el mismo almacenamiento privado y
+   también se elimina. Solo un respaldo exportado fuera de la aplicación
+   permite recuperar los datos después de borrar los datos de Android.
+
+5) ¿Qué pasa al actualizar el APK?
+   En principio, Android conserva los datos si se mantiene el mismo
+   applicationId/package y la misma clave de firma. Esto todavía debe probarse
+   instalando la nueva APK encima de la versión anterior. Con una firma distinta,
+   Android normalmente no permite la actualización; desinstalar para reinstalar
+   puede borrar los datos locales.
+
+6) ¿Qué respaldo existe?
+   Exportación a archivo JSON mediante ACTION_CREATE_DOCUMENT y restauración
+   mediante ACTION_OPEN_DOCUMENT. El archivo incluye un checksum y la
+   restauración pide confirmación y crea una copia local previa. El flujo real
+   de archivos NO se ha probado en el teléfono. El checksum actual es una
+   función DJB2 de 32 bits, no un hash criptográfico SHA-256 ni cifrado.
+
+7) ¿Qué pasó con ecj8?
+   El paquete no incluye ecj8. build.sh usa ecj -1.8 directamente. No se puede
+   afirmar que esto resuelva el problema anterior sin ejecutar la compilación
+   en el Termux del usuario con el mismo entorno y dependencias.
+
+8) Riesgos de pérdida o duplicación:
+   - Todo el estado se guarda en un único objeto JSON de localStorage.
+   - save() guarda primero una copia anterior y luego el estado nuevo, pero
+     captura cualquier error y solo lo escribe en console.log. La interfaz
+     puede continuar como si el guardado hubiera funcionado. Este es un fallo
+     importante: el usuario debe recibir un aviso visible si no se pudo guardar.
+   - No existe SQLite ni una base transaccional.
+   - El respaldo/restauración no ha sido probado en Android.
+   - La función de liquidar Uber no valida que el importe sea menor o igual
+     al saldo de la billetera Uber; puede permitir un saldo negativo.
+   - La validación estructural del archivo de respaldo es básica: verifica
+     algunas matrices y checksum, pero no valida todos los campos y tipos.
+   - La lectura del archivo no tiene límite explícito de tamaño.
+   - La edición conserva parte del historial, pero el snapshot de edición no
+     guarda todos los campos anteriores (por ejemplo, destino y fecha), por lo
+     que el historial no permite reconstruir completamente todos los cambios.
+
+9) Archivos principales:
+   - assets/index.html: interfaz, parser, saldos, movimientos, deudas, jornadas,
+     conciliación, Uber en tránsito, persistencia y respaldo desde JavaScript.
+   - src/com/cuentasclaras/MainActivity.java: WebView, selector de archivos,
+     lectura y escritura del respaldo.
+   - build.sh: compilación y firma.
+   - AndroidManifest.xml: paquete, versión y configuración Android.
+   - tests/test.js: pruebas automáticas de lógica.
+
+9.1) Observación adicional de la auditoría:
+   La prueba denominada conciliación solo comprueba un saldo calculado. No
+   prueba la pantalla, la diferencia, guardar una conciliación pendiente ni
+   registrar un ajuste. Tampoco hay pruebas automáticas del respaldo/restauración,
+   cierre de jornada, liquidaciones repetidas, validación de saldo Uber,
+   errores de almacenamiento ni actualización sobre una instalación previa.
+
+4. DECISIONES DE PRODUCTO Y ARQUITECTURA
+
+A. Mantener la interfaz HTML/WebView:
+   APROBADO. No hace falta abandonar HTML para mejorar el almacenamiento.
+   La interfaz puede seguir siendo HTML/JavaScript dentro de WebView.
+
+B. Persistencia:
+   localStorage no debe considerarse la solución definitiva para una aplicación
+   contable. Es aceptable como solución provisional mientras se valida el
+   respaldo y la versión actual, pero guardar todo el libro contable como un
+   único JSON tiene limitaciones de integridad, consulta y recuperación.
+
+   DECISIÓN: avanzar hacia SQLite nativo como almacenamiento definitivo, pero
+   mediante una migración controlada. No borrar ni sustituir la información
+   actual hasta:
+   1. exportar un respaldo externo;
+   2. validar el respaldo;
+   3. importar los datos a SQLite en una transacción;
+   4. comparar cuentas, saldos, movimientos, jornadas y deudas;
+   5. conservar el JSON original hasta confirmar la migración;
+   6. probar cierre, reapertura y actualización en Android.
+
+   No se autoriza una migración destructiva ni eliminar localStorage en esta
+   entrega. Si Claude no puede implementar y probar SQLite de forma segura,
+   debe dejar la versión actual intacta y entregar la migración pendiente.
+
+C. Respaldo:
+   El archivo JSON es una mejora frente a copiar y pegar texto. Debe ser el
+   respaldo externo manual de la versión actual. Mejorar el checksum a SHA-256,
+   validar el esquema completo y mostrar claramente el resultado de exportar
+   e importar. No afirmar que el respaldo protege los datos hasta probarlo
+   desde el selector de archivos real de Android.
+
+D. Edición:
+   El usuario debe poder corregir errores humanos sin borrar toda la aplicación.
+   En esta entrega se debe priorizar editar/anular movimientos. Deudas,
+   liquidaciones y jornadas también deben poder corregirse de forma segura,
+   o al menos anularse y recrearse con trazabilidad clara.
+
+E. Interfaz:
+   Mantener el diseño sencillo de Cuentas Claras 2.0/2.1. No recuperar la
+   antigua saturación de formularios. La complejidad contable debe permanecer
+   detrás de la interfaz.
+
+5. CORRECCIONES OBLIGATORIAS ANTES DE DECLARAR 2.1 LISTA
+
+PRIORIDAD CRÍTICA
+1. Corregir save(): no ocultar errores de localStorage. Si setItem falla,
+   mostrar un aviso visible y no confirmar al usuario que el movimiento quedó
+   guardado. Verificar que el estado persistido coincide con el estado actual.
+2. Validar liquidaciones Uber: importe > 0, no superar saldo disponible en
+   billetera, exigir cuenta destino válida y evitar duplicar la misma liquidación.
+3. Ampliar pruebas de conciliación: saldo esperado, diferencia positiva y
+   negativa, pendiente, ajuste con motivo, conciliación exacta e historial.
+4. Ampliar pruebas de respaldo/restauración: exportar, restaurar, archivo
+   corrupto, archivo incompleto, cancelación y conservación de los datos
+   actuales si la restauración falla.
+5. Verificar que el archivo JSON restaurado conserva todos los módulos y que
+   el proceso no duplica ingresos ni movimientos.
+
+PRIORIDAD ALTA
+6. Mejorar el checksum a SHA-256 y validar el esquema de datos antes de aceptar
+   una restauración.
+7. Completar el historial de edición para que registre todos los campos que
+   pueden cambiar, incluyendo cuenta destino, fecha y referencia cuando aplique.
+8. Probar pagos de deuda editados/anulados y verificar el saldo restante.
+9. Probar cierre de jornada con gastos, descuentos, dinero ubicado y dinero
+   pendiente; evitar valores inconsistentes o negativos no explicados.
+10. Establecer límites y manejo de errores para archivos de respaldo grandes.
+
+6. PRUEBAS OBLIGATORIAS EN EL TELÉFONO ANDROID
+
+No declarar la versión lista hasta completar y documentar:
+- Compilar en Termux con el build.sh incluido.
+- Verificar que la APK se genera, se puede inspeccionar y su firma es válida.
+- Instalar la APK sin desinstalar la versión anterior.
+- Confirmar que los datos anteriores siguen presentes después de actualizar.
+- Registrar un movimiento decimal real y comprobar el saldo.
+- Cerrar la app completamente y volver a abrirla; comprobar persistencia.
+- Exportar un respaldo a Descargas/Documentos.
+- Comprobar que el archivo existe y tiene contenido JSON válido.
+- Probar restaurar ese archivo.
+- Probar cancelar la restauración y comprobar que los datos actuales no cambian.
+- Probar una copia corrupta y comprobar que se rechaza sin alterar los datos.
+- Probar liquidación Uber y recepción posterior.
+- Probar conciliación con diferencia y sin diferencia.
+- Probar edición/anulación y pagos de deuda.
+- Documentar cada resultado como APROBADO o FALLIDO. No marcar pruebas no
+  ejecutadas como aprobadas.
+
+7. PRECAUCIÓN PARA EL USUARIO ANTES DE INSTALAR
+
+NO desinstalar la versión instalada.
+NO usar “Borrar datos” en Ajustes de Android.
+NO instalar una versión firmada con una clave distinta.
+
+Antes de actualizar, primero generar y verificar un respaldo externo desde
+la aplicación, cuando esa función haya sido probada. La APK del ZIP todavía
+no existe; este paquete contiene código fuente y scripts.
+
+8. ORDEN DIRECTA PARA CLAUDE
+
+Claude: esta auditoría ya responde las preguntas técnicas y define las
+decisiones. No devuelvas otro diagnóstico ni pidas al usuario que decida
+cada corrección.
+
+Implementa las correcciones obligatorias de la sección 5 y prepara la
+migración a SQLite de forma segura según la sección 4B. No elimines el
+almacenamiento actual ni migres destructivamente. Si no puedes probar
+Android desde tu entorno, entrega el código corregido y especifica con
+precisión qué pasos debe ejecutar el usuario en Termux; no afirmes que
+compiló, instaló o probó lo que no ejecutaste.
+
+Devuelve:
+- ZIP actualizado del proyecto;
+- APK solo si realmente fue compilada y verificada;
+- informe técnico breve con archivos cambiados;
+- resultados reales de pruebas;
+- instrucciones exactas de instalación y respaldo.
+
+FIN DEL INFORME

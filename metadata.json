@@ -1,0 +1,8 @@
+{
+  "name": "Control Financiero",
+  "description": "Sistema personal de contabilidad operativa, control de cuentas, jornadas de trabajo, moto, deudas, proyecciones semanales y respaldo cifrado para Android y Web.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
