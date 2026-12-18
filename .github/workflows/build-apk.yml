@@ -14,10 +14,10 @@ jobs:
       - name: Descargar código fuente
         uses: actions/checkout@v4
 
-      - name: Configurar Node.js
+      - name: Configurar Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Instalar dependencias y compilar web
         run: |
@@ -30,19 +30,32 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Configurar Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Aceptar licencias e instalar Android SDK 34
+      - name: Preparar Android SDK y Build-Tools
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_SDK=$SDK_DIR" >> "$GITHUB_ENV"
+          export PATH="$SDK_DIR/cmdline-tools/latest/bin:$SDK_DIR/tools/bin:$PATH"
+          if [ ! -d "$SDK_DIR/build-tools/34.0.0" ] || [ ! -f "$SDK_DIR/platforms/android-34/android.jar" ]; then
+            yes | sdkmanager --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
+            sdkmanager --sdk_root="$SDK_DIR" "platforms;android-34" "build-tools;34.0.0"
+          fi
 
       - name: Compilar y firmar APK Android
         run: |
           set -euo pipefail
-          BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
-          ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          SDK_DIR="$ANDROID_SDK"
+          BUILD_TOOLS="$(ls -d "$SDK_DIR/build-tools/"34* "$SDK_DIR/build-tools/"35* "$SDK_DIR/build-tools/"33* 2>/dev/null | head -n 1)"
+          ANDROID_JAR="$(ls "$SDK_DIR/platforms/"android-34/android.jar "$SDK_DIR/platforms/"android-35/android.jar "$SDK_DIR/platforms/"android-33/android.jar 2>/dev/null | head -n 1)"
+
+          if [ -z "$BUILD_TOOLS" ] || [ -z "$ANDROID_JAR" ]; then
+            echo "ERROR: No se encontró build-tools o android.jar en $SDK_DIR"
+            ls -la "$SDK_DIR" || true
+            exit 1
+          fi
+
+          echo "Usando BUILD_TOOLS=$BUILD_TOOLS"
+          echo "Usando ANDROID_JAR=$ANDROID_JAR"
+
           WORK="$PWD/android-termux/build"
           ASSETS="$PWD/android-termux/assets"
 
@@ -72,7 +85,7 @@ jobs:
             -I "$ANDROID_JAR" \
             -F "$WORK/unaligned.apk"
 
-          zip -j "$WORK/unaligned.apk" "$WORK/apk/classes.dex"
+          (cd "$WORK/apk" && "$BUILD_TOOLS/aapt" add "$WORK/unaligned.apk" classes.dex)
 
           echo "5. Alineando APK..."
           "$BUILD_TOOLS/zipalign" -f 4 "$WORK/unaligned.apk" "$WORK/aligned.apk"
