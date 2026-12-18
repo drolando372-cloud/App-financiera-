@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Sparkles, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Mic, MicOff, Sparkles, X } from 'lucide-react';
 import { FinanceState, MaintenanceConcept, MovementType } from '../types/finance';
 import { computeProductBalance, formatCOP, toIntCop, uid } from '../engine/accounting';
 import { parseNaturalEntry } from '../engine/nlpParser';
+import { isVoiceDictationSupported, startVoiceDictation } from '../engine/voiceDictation';
 
 export type QuickActionKind = 'GASTO' | 'INGRESO' | 'TRANSFERENCIA' | 'DEUDA' | 'TANQUEO' | 'SERVICIO';
 
@@ -57,7 +58,7 @@ interface QuickActionSheetProps {
 const ACTION_TABS: Array<{ id: QuickActionKind; label: string }> = [
   { id: 'GASTO', label: 'Gasto' },
   { id: 'INGRESO', label: 'Ingreso' },
-  { id: 'TRANSFERENCIA', label: 'Mover plata' },
+  { id: 'TRANSFERENCIA', label: 'Transferencia' },
   { id: 'TANQUEO', label: 'Tanqueo' },
   { id: 'SERVICIO', label: 'Servicio Moto' },
   { id: 'DEUDA', label: 'Pagar Deuda' },
@@ -76,6 +77,10 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
   onSubmitDebtPayment,
 }) => {
   const [smartText, setSmartText] = useState('');
+  const [listening, setListening] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const cancelVoiceRef = useRef<(() => void) | null>(null);
+
   const [kind, setKind] = useState<QuickActionKind>(initialKind);
   const [amountRaw, setAmountRaw] = useState('');
   const [accountId, setAccountId] = useState(() => state.products[0]?.id || '');
@@ -106,6 +111,7 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
     if (open) {
       setKind(initialKind);
       setSmartText('');
+      setVoiceError(null);
       setError(null);
       if ((!accountId || !state.products.some((p) => p.id === accountId)) && state.products[0]) {
         setAccountId(state.products[0].id);
@@ -119,6 +125,10 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
       if (!debtId && activeDebts[0]) {
         setDebtId(activeDebts[0].id);
       }
+    } else {
+      cancelVoiceRef.current?.();
+      cancelVoiceRef.current = null;
+      setListening(false);
     }
   }, [open, initialKind, state.products, state.vehicles, activeDebts, accountId, toAccountId, vehicleId, debtId]);
 
@@ -129,6 +139,7 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
 
   const handleSmartInputChange = (val: string) => {
     setSmartText(val);
+    setVoiceError(null);
     if (!val.trim()) return;
     const parsed = parseNaturalEntry(val, state.products);
     if (parsed.type === 'INGRESO' || parsed.type === 'GASTO' || parsed.type === 'TRANSFERENCIA') {
@@ -147,7 +158,34 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
     setConcept(parsed.concept);
   };
 
+  const handleVoiceToggle = () => {
+    if (listening) {
+      cancelVoiceRef.current?.();
+      cancelVoiceRef.current = null;
+      setListening(false);
+      return;
+    }
+    setVoiceError(null);
+    setListening(true);
+    cancelVoiceRef.current = startVoiceDictation({
+      onInterim: (interim) => {
+        handleSmartInputChange(interim);
+      },
+      onTranscript: (transcript) => {
+        handleSmartInputChange(transcript);
+      },
+      onError: (msg) => {
+        setVoiceError(msg);
+      },
+      onEnd: () => {
+        setListening(false);
+        cancelVoiceRef.current = null;
+      },
+    });
+  };
+
   const activeShift = state.workShifts.find((s) => s.status === 'ABIERTA');
+  const voiceSupported = isVoiceDictationSupported();
 
   if (!open) return null;
 
@@ -240,12 +278,12 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Anotar movimiento rápido"
+      aria-label="Registrar movimiento"
     >
       <div className="cf-surface w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl max-h-[92dvh] flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--cf-border)]">
           <div>
-            <h2 className="text-base font-semibold">Anotar rápido</h2>
+            <h2 className="text-base font-semibold">Registrar movimiento</h2>
             {activeShift && (
               <p className="text-xs text-[var(--cf-accent)] mt-0.5">
                 Turno activo · se asocia automáticamente a tu jornada
@@ -262,22 +300,52 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
           </button>
         </div>
 
-        {/* Smart Natural Language Entry Box */}
+        {/* Smart Natural Language + Voice Dictation Bar */}
         <div className="px-5 pt-4 pb-3 border-b border-[var(--cf-border)] bg-white/[0.02] space-y-2">
-          <label className="flex items-center gap-1.5 text-xs font-semibold text-[var(--cf-accent)]">
-            <Sparkles className="w-3.5 h-3.5" />
-            Escribe natural (opcional) — se clasifica solo
-          </label>
-          <input
-            type="text"
-            value={smartText}
-            onChange={(e) => handleSmartInputChange(e.target.value)}
-            placeholder="Ej: tinto 5000 efectivo · tanqueo 22k nequi · gané 120mil"
-            className="cf-input w-full min-h-[44px] px-3.5 rounded-xl text-sm"
-            autoFocus
-          />
+          <div className="flex items-center justify-between gap-2">
+            <label className="flex items-center gap-1.5 text-xs font-semibold text-[var(--cf-accent)]">
+              <Sparkles className="w-3.5 h-3.5" />
+              Escribe o dicta tu movimiento
+            </label>
+            {listening && (
+              <span className="text-[11px] font-semibold text-rose-400 animate-pulse">
+                Escuchando... habla ahora
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={smartText}
+              onChange={(e) => handleSmartInputChange(e.target.value)}
+              placeholder="Ej: transferencia de Nequi a Cajita Nu 50.000"
+              className="cf-input flex-1 min-w-0 min-h-[44px] px-3.5 rounded-xl text-sm"
+            />
+            {voiceSupported && (
+              <button
+                type="button"
+                onClick={handleVoiceToggle}
+                aria-label={listening ? 'Detener dictado' : 'Dictar por voz'}
+                title={listening ? 'Detener dictado' : 'Dictar por voz'}
+                className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
+                  listening
+                    ? 'bg-rose-600 text-white'
+                    : 'bg-[var(--cf-accent-soft)] text-[var(--cf-accent)] hover:opacity-90 border border-[var(--cf-accent)]/30'
+                }`}
+              >
+                {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                <span>{listening ? 'Parar' : 'Dictar'}</span>
+              </button>
+            )}
+          </div>
+
+          {voiceError && (
+            <p className="text-[11px] text-rose-300">{voiceError}</p>
+          )}
+
           {parsedPreview && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--cf-text-muted)]">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-[var(--cf-text-muted)]">
               <span>
                 Detectado:{' '}
                 <strong className="text-[var(--cf-text)]">
@@ -285,7 +353,7 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
                     ? 'Gasto'
                     : parsedPreview.type === 'INGRESO'
                       ? 'Ingreso'
-                      : 'Mover plata'}
+                      : 'Transferencia'}
                 </strong>
               </span>
               {parsedPreview.amountCop > 0 && (
@@ -293,8 +361,17 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
                   {formatCOP(parsedPreview.amountCop)}
                 </span>
               )}
-              <span>· {parsedPreview.category}</span>
-              {parsedPreview.matchedProductName && <span>· {parsedPreview.matchedProductName}</span>}
+              {parsedPreview.type === 'TRANSFERENCIA' && parsedPreview.matchedProductName ? (
+                <span>
+                  · {parsedPreview.matchedProductName}
+                  {parsedPreview.matchedToProductName ? ` → ${parsedPreview.matchedToProductName}` : ''}
+                </span>
+              ) : (
+                <>
+                  <span>· {parsedPreview.category}</span>
+                  {parsedPreview.matchedProductName && <span>· {parsedPreview.matchedProductName}</span>}
+                </>
+              )}
             </div>
           )}
         </div>
@@ -601,7 +678,7 @@ export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
                   type="text"
                   value={concept}
                   onChange={(e) => setConcept(e.target.value)}
-                  placeholder="Ej: Tinto, Almuerzo, Tanqueo..."
+                  placeholder="Ej: Tinto, Almuerzo, Transferencia..."
                   className="cf-input w-full min-h-[44px] px-3 rounded-xl text-sm"
                 />
               </div>

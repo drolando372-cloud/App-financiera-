@@ -41,6 +41,8 @@ jobs:
           fi
 
       - name: Compilar y firmar APK Android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
           SDK_DIR="$ANDROID_SDK"
@@ -108,14 +110,16 @@ jobs:
           "$BUILD_TOOLS/zipalign" -f 4 "$WORK/unaligned.apk" "$WORK/aligned.apk"
 
           echo "6. Firmando APK..."
-          if [ ! -f android-termux/release.keystore ]; then
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android-termux/release.keystore
+          elif [ ! -f android-termux/release.keystore ]; then
             keytool -genkeypair -v \
               -keystore android-termux/release.keystore \
               -alias controlfinanciero \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass controlfinanciero777 \
               -keypass controlfinanciero777 \
-              -dname "CN=ControlFinanciero, OU=Mobile, O=Personal, L=Colombia, C=CO"
+              -dname "CN=PesoClaro, OU=Mobile, O=Personal, L=Colombia, C=CO"
           fi
 
           "$BUILD_TOOLS/apksigner" sign \
@@ -123,14 +127,14 @@ jobs:
             --ks-key-alias controlfinanciero \
             --ks-pass pass:controlfinanciero777 \
             --key-pass pass:controlfinanciero777 \
-            --out ControlFinanciero.apk \
+            --out PesoClaro.apk \
             "$WORK/aligned.apk"
 
-          "$BUILD_TOOLS/apksigner" verify ControlFinanciero.apk
+          "$BUILD_TOOLS/apksigner" verify PesoClaro.apk
 
       - name: Subir APK descargable
         uses: actions/upload-artifact@v4
         with:
-          name: ControlFinanciero-APK
-          path: ControlFinanciero.apk
+          name: PesoClaro-APK
+          path: PesoClaro.apk
           retention-days: 30

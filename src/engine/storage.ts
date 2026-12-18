@@ -10,10 +10,12 @@ declare global {
     AndroidBridge?: {
       exportBackup?: (filename: string, content: string) => void;
       requestImportBackup?: () => void;
+      startVoiceDictation?: () => void;
       isAndroidWebView?: () => boolean;
     };
     __onAndroidBackupLoaded?: (jsonContent: string) => void;
     __onAndroidBackupResult?: (ok: boolean, message: string) => void;
+    __onAndroidVoiceResult?: (ok: boolean, textOrError: string) => void;
   }
 }
 
@@ -115,6 +117,37 @@ export async function computeSha256Hex(text: string): Promise<string> {
   return sha256Fallback(binary);
 }
 
+function hydrateStateDefaults(parsed: Record<string, unknown>): FinanceState {
+  const base = createEmptyState('verde');
+  return {
+    ...base,
+    ...(parsed as Partial<FinanceState>),
+    weeklyConfig: {
+      ...base.weeklyConfig,
+      ...((parsed.weeklyConfig as Partial<FinanceState['weeklyConfig']>) || {}),
+    },
+    products: Array.isArray(parsed.products) ? (parsed.products as FinanceState['products']) : [],
+    movements: Array.isArray(parsed.movements) ? (parsed.movements as FinanceState['movements']) : [],
+    uberInTransit: Array.isArray(parsed.uberInTransit) ? (parsed.uberInTransit as FinanceState['uberInTransit']) : [],
+    uberPasses: Array.isArray(parsed.uberPasses) ? (parsed.uberPasses as FinanceState['uberPasses']) : [],
+    workShifts: Array.isArray(parsed.workShifts) ? (parsed.workShifts as FinanceState['workShifts']) : [],
+    reconciliations: Array.isArray(parsed.reconciliations) ? (parsed.reconciliations as FinanceState['reconciliations']) : [],
+    vehicles: Array.isArray(parsed.vehicles) ? (parsed.vehicles as FinanceState['vehicles']) : [],
+    fuelLogs: Array.isArray(parsed.fuelLogs) ? (parsed.fuelLogs as FinanceState['fuelLogs']) : [],
+    maintenanceLogs: Array.isArray(parsed.maintenanceLogs) ? (parsed.maintenanceLogs as FinanceState['maintenanceLogs']) : [],
+    maintenanceRules: Array.isArray(parsed.maintenanceRules) ? (parsed.maintenanceRules as FinanceState['maintenanceRules']) : [],
+    debts: Array.isArray(parsed.debts) ? (parsed.debts as FinanceState['debts']) : [],
+    debtPayments: Array.isArray(parsed.debtPayments) ? (parsed.debtPayments as FinanceState['debtPayments']) : [],
+    commitments: Array.isArray(parsed.commitments) ? (parsed.commitments as FinanceState['commitments']) : [],
+    commitmentPayments: Array.isArray(parsed.commitmentPayments)
+      ? (parsed.commitmentPayments as FinanceState['commitmentPayments'])
+      : [],
+    usedIdempotencyKeys: Array.isArray(parsed.usedIdempotencyKeys)
+      ? (parsed.usedIdempotencyKeys as string[])
+      : [],
+  };
+}
+
 export function loadState(): { state: FinanceState; warning?: string } {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -127,14 +160,20 @@ export function loadState(): { state: FinanceState; warning?: string } {
       };
     }
     const parsed = JSON.parse(raw);
-    const check = validateFinanceStateSchema(parsed);
+    const hydrated =
+      parsed && typeof parsed === 'object' ? hydrateStateDefaults(parsed as Record<string, unknown>) : parsed;
+    const check = validateFinanceStateSchema(hydrated);
     if (!check.valid) {
       const prevRaw = localStorage.getItem(STORAGE_PREV_KEY);
       if (prevRaw) {
         const prevParsed = JSON.parse(prevRaw);
-        if (validateFinanceStateSchema(prevParsed).valid) {
+        const prevHydrated =
+          prevParsed && typeof prevParsed === 'object'
+            ? hydrateStateDefaults(prevParsed as Record<string, unknown>)
+            : prevParsed;
+        if (validateFinanceStateSchema(prevHydrated).valid) {
           return {
-            state: prevParsed as FinanceState,
+            state: prevHydrated as FinanceState,
             warning: 'Se recuperó la copia previa de seguridad porque los datos principales tenían un fallo.',
           };
         }
@@ -144,7 +183,7 @@ export function loadState(): { state: FinanceState; warning?: string } {
         warning: `Datos locales inválidos (${check.reason}). Se inició en limpio.`,
       };
     }
-    return { state: parsed as FinanceState };
+    return { state: hydrated as FinanceState };
   } catch (err) {
     return {
       state: createEmptyState('verde'),

@@ -1,10 +1,14 @@
 package com.controlfinanciero.app;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.speech.RecognizerIntent;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -16,11 +20,13 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 
 public class MainActivity extends Activity {
 
     private static final int REQ_CREATE_BACKUP = 1001;
     private static final int REQ_OPEN_BACKUP = 1002;
+    private static final int REQ_VOICE_DICTATION = 1003;
     private static final String VIRTUAL_HOST = "appassets.androidplatform.net";
 
     private WebView webView;
@@ -42,6 +48,13 @@ public class MainActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(false);
 
         webView.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
+
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                runOnUiThread(() -> request.grant(request.getResources()));
+            }
+        });
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -91,6 +104,21 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode == REQ_VOICE_DICTATION) {
+            if (resultCode == RESULT_OK && data != null) {
+                ArrayList<String> matches = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (matches != null && !matches.isEmpty()) {
+                    notifyVoiceResult(true, matches.get(0));
+                } else {
+                    notifyVoiceResult(false, "No se entendió el audio. Intenta hablar de nuevo.");
+                }
+            } else {
+                notifyVoiceResult(false, "");
+            }
+            return;
+        }
+
         if (resultCode != RESULT_OK || data == null || data.getData() == null) {
             if (requestCode == REQ_OPEN_BACKUP) {
                 notifyJsResult(false, "Restauración cancelada por el usuario.");
@@ -153,10 +181,35 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void notifyVoiceResult(boolean ok, String textOrError) {
+        runOnUiThread(() -> {
+            if (webView != null) {
+                String escaped = org.json.JSONObject.quote(textOrError != null ? textOrError : "");
+                webView.evaluateJavascript(
+                    "if(window.__onAndroidVoiceResult){window.__onAndroidVoiceResult(" + ok + "," + escaped + ");}",
+                    null
+                );
+            }
+        });
+    }
+
     public class AndroidBridge {
         @JavascriptInterface
         public boolean isAndroidWebView() {
             return true;
+        }
+
+        @JavascriptInterface
+        public void startVoiceDictation() {
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-CO");
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Di tu movimiento (ej: transferencia de Nequi a Cajita Nu 50000)");
+            try {
+                startActivityForResult(intent, REQ_VOICE_DICTATION);
+            } catch (ActivityNotFoundException e) {
+                notifyVoiceResult(false, "Este dispositivo no tiene reconocimiento de voz instalado.");
+            }
         }
 
         @JavascriptInterface

@@ -137,7 +137,8 @@ export const BackupTermuxView: React.FC<BackupTermuxViewProps> = ({
           <div>
             <h3 className="text-sm font-semibold">Copia de seguridad de tus datos</h3>
             <p className="text-xs text-[var(--cf-text-muted)]">
-              Guarda un archivo en tu celular antes de actualizar la app o cambiar de teléfono.
+              Tus datos quedan guardados en este dispositivo. Antes de instalar una actualización de la APK, guarda una
+              copia por si Android pide reinstalar.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -246,7 +247,7 @@ export const BackupTermuxView: React.FC<BackupTermuxViewProps> = ({
         <ol className="list-decimal list-inside text-xs text-[var(--cf-text-muted)] space-y-1.5">
           <li>Usa el botón de GitHub en el chat para subir el proyecto a tu cuenta.</li>
           <li>Abre la pestaña <strong>Actions</strong> en tu repositorio de GitHub y entra al flujo <strong>Compilar APK Android</strong>.</li>
-          <li>En ~2 minutos podrás descargar el archivo <strong>ControlFinanciero-APK</strong> directamente en tu Android e instalarlo.</li>
+          <li>En ~2 minutos podrás descargar el archivo <strong>PesoClaro-APK</strong> directamente en tu Android e instalarlo.</li>
         </ol>
         <div className="pt-2 border-t border-[var(--cf-border)] flex items-center gap-2 text-[11px] text-[var(--cf-text-muted)]">
           <Terminal className="w-3.5 h-3.5 shrink-0" />

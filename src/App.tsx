@@ -105,22 +105,11 @@ export default function App() {
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 border-r border-[var(--cf-border)] bg-[var(--cf-surface)] sticky top-0 h-dvh">
         <div className="px-5 py-5 border-b border-[var(--cf-border)]">
-          <h1 className="text-base font-bold tracking-tight">Control Financiero</h1>
+          <h1 className="text-base font-bold tracking-tight">PesoClaro</h1>
           <p className="text-xs text-[var(--cf-text-muted)] mt-0.5">Tus finanzas reales en COP</p>
         </div>
 
-        <div className="p-4">
-          <button
-            type="button"
-            onClick={() => openQuickAction('GASTO')}
-            className="cf-btn-primary w-full min-h-[44px] px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2"
-          >
-            <Plus className="w-4 h-4" />
-            Anotar rápido
-          </button>
-        </div>
-
-        <nav className="flex-1 px-3 space-y-1 overflow-y-auto">
+        <nav className="flex-1 px-3 py-3 space-y-1 overflow-y-auto">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -142,21 +131,6 @@ export default function App() {
           })}
         </nav>
       </aside>
-
-      {/* Mobile Compact Header */}
-      <header className="lg:hidden sticky top-0 z-30 h-14 px-4 border-b border-[var(--cf-border)] bg-[var(--cf-surface)]/95 backdrop-blur-md flex items-center justify-between gap-4">
-        <span className="text-base font-bold tracking-tight whitespace-nowrap shrink-0">
-          Control Financiero
-        </span>
-        <button
-          type="button"
-          onClick={() => openQuickAction('GASTO')}
-          className="cf-btn-primary min-h-[38px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          Anotar
-        </button>
-      </header>
 
       {/* Main Content */}
       <main className="flex-1 min-w-0 pb-28 lg:pb-16">
