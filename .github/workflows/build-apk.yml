@@ -33,48 +33,51 @@ jobs:
       - name: Configurar Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Instalar plataformas y build-tools Android
+      - name: Aceptar licencias e instalar Android SDK 34
         run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
           sdkmanager "platforms;android-34" "build-tools;34.0.0"
 
       - name: Compilar y firmar APK Android
         run: |
+          set -euo pipefail
           BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
           ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
-          WORK="android-termux/build"
-          ASSETS="android-termux/assets"
+          WORK="$PWD/android-termux/build"
+          ASSETS="$PWD/android-termux/assets"
 
           rm -rf "$WORK" "$ASSETS"
           mkdir -p "$WORK/gen" "$WORK/obj" "$WORK/apk" "$ASSETS"
           cp -r dist/. "$ASSETS/"
 
-          # Generar R.java
+          echo "1. Generando R.java..."
           "$BUILD_TOOLS/aapt" package -f -m \
             -J "$WORK/gen" \
             -M android-termux/AndroidManifest.xml \
             -I "$ANDROID_JAR"
 
-          # Compilar MainActivity.java con javac (Java 8 target para compatibilidad D8/Android)
+          echo "2. Compilando MainActivity.java..."
           javac -source 8 -target 8 -d "$WORK/obj" \
             -classpath "$ANDROID_JAR" \
             -sourcepath "android-termux/src:$WORK/gen" \
             android-termux/src/com/controlfinanciero/MainActivity.java
 
-          # Convertir bytecode a classes.dex usando d8
-          "$BUILD_TOOLS/d8" --lib "$ANDROID_JAR" --output "$WORK/apk" $(find "$WORK/obj" -name "*.class")
+          echo "3. Empaquetando classes.dex con d8..."
+          "$BUILD_TOOLS/d8" --min-api 24 --lib "$ANDROID_JAR" --output "$WORK/apk" $(find "$WORK/obj" -name "*.class")
 
-          # Empaquetar recursos + assets + classes.dex
+          echo "4. Empaquetando recursos y assets..."
           "$BUILD_TOOLS/aapt" package -f \
             -M android-termux/AndroidManifest.xml \
             -A "$ASSETS" \
             -I "$ANDROID_JAR" \
             -F "$WORK/unaligned.apk"
 
-          (cd "$WORK/apk" && zip -r "../unaligned.apk" classes.dex)
+          zip -j "$WORK/unaligned.apk" "$WORK/apk/classes.dex"
 
+          echo "5. Alineando APK..."
           "$BUILD_TOOLS/zipalign" -f 4 "$WORK/unaligned.apk" "$WORK/aligned.apk"
 
-          # Generar keystore si no existe en el repo (para builds de GitHub Actions)
+          echo "6. Firmando APK..."
           if [ ! -f android-termux/release.keystore ]; then
             keytool -genkeypair -v \
               -keystore android-termux/release.keystore \
